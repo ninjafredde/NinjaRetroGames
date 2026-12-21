@@ -2,6 +2,7 @@
 
     python tools/img2c64.py picture.png [-o art/title] [--bg N] [--dither bayer|fs|none] [--only 0,11,12,15,1]
                                         [--strength 40] [--crop center|top|bottom]
+                                        [--vibrance 1.5] [--contrast 0.2] [--grade 1] [--outline 1]
 
 Any size: cropped to the C64 frame (320x200 shape), scaled to 160x200 fat
 pixels, mapped to the 16 colours and dithered.
@@ -69,6 +70,76 @@ def load(path, crop):
         img = img.crop((0, y0, w, y0 + nh))
     img = img.resize((W, H), Image.LANCZOS)
     return np.asarray(img, dtype=np.float64), False
+
+
+def _oklab(rgb):
+    c = rgb / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    lms = np.cbrt(np.maximum(lin @ np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+                                             [0.2119034982, 0.6806995451, 0.1073969566],
+                                             [0.0883024619, 0.2817188376, 0.6299787005]]).T, 0))
+    return lms @ np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+                           [1.9779984951, -2.4285922050, 0.4505937099],
+                           [0.0259040371, 0.7827717662, -0.8086757660]]).T
+
+
+def _rgb(lab):
+    lms = lab @ np.array([[1.0, 0.3963377774, 0.2158037573],
+                          [1.0, -0.1055613458, -0.0638541728],
+                          [1.0, -0.0894841775, -1.2914855480]]).T
+    lin = (lms ** 3) @ np.array([[4.0767416621, -3.3077115913, 0.2309699292],
+                                 [-1.2684380046, 2.6097574011, -0.3413193965],
+                                 [-0.0041960863, -0.7034186147, 1.7076147010]]).T
+    lin = np.clip(lin, 0, 1)
+    return 255 * np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+
+def vibrance(rgb, amount, contrast=0.0, grade=0.0):
+    """Exaggerate colour as the C64 artists did, before the crush: muted colours are pushed the most (up to
+    1 + amount times their colour), strong ones hardly at all, so nothing clips. Greys stay grey. contrast
+    steepens brightness around the middle (0 = as is). grade splits the tones first, for a grey picture: shadows
+    toward blue-purple, lights toward orange (1 = a clear tint)."""
+    lab = _oklab(rgb)
+    if grade:
+        dark = np.clip(1 - lab[..., 0] / 0.6, 0, 1)
+        light = np.clip((lab[..., 0] - 0.45) / 0.45, 0, 1)
+        lab[..., 1] += grade * (0.015 * dark + 0.012 * light)       # a: purple in the dark, orange in the light
+        lab[..., 2] += grade * (-0.045 * dark + 0.035 * light)      # b: blue in the dark, yellow-orange in the light
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    gain = 1 + amount * np.clip(1 - chroma / 0.25, 0, 1)      # 0.25 is about as colourful as a picture gets
+    gain = 1 + (gain - 1) * np.clip((chroma - 0.01) / 0.03, 0, 1)  # near-greys (eye whites, steel) stay grey
+    lab[..., 1:] *= gain[..., None]
+    if contrast:
+        mid = np.median(lab[..., 0])
+        lab[..., 0] = np.clip(mid + (lab[..., 0] - mid) * (1 + contrast), 0, 1)
+    return _rgb(lab)
+
+
+def _blur(a, sigma):
+    """Gaussian blur of a 2D array; a wide pixel is two tall, so it blurs half as far across."""
+    def k(s):
+        r = max(1, int(3 * s + 0.5))
+        x = np.arange(-r, r + 1)
+        g = np.exp(-x ** 2 / (2 * s * s))
+        return g / g.sum(), r
+    for axis, s in ((0, sigma), (1, sigma / 2)):
+        g, r = k(s)
+        pad = [(r, r) if i == axis else (0, 0) for i in range(2)]
+        p = np.pad(a, pad, mode="edge")
+        a = sum(g[i] * np.take(p, np.arange(i, i + a.shape[axis]), axis=axis) for i in range(len(g)))
+    return a
+
+
+def outline(rgb, amount):
+    """Ink lines, as the Godot compositor draws them from depth, but from brightness: where a darker area meets
+    a lighter one, the dark side's edge is inked. Only one side owns a line, so it stays one pixel thick. The
+    ink keeps a trace of the colour under it (the compositor's 'scene outline'), so cells don't clash for it.
+    amount: 1 = the main edges, 2 = more and stronger lines."""
+    lum = _oklab(rgb)[..., 0]
+    dog = _blur(lum, 0.6) - _blur(lum, 1.8)          # below zero on the dark side of an edge
+    t = 0.05 / amount
+    ink = np.clip((-dog - t) / t, 0, 1)
+    return rgb * (1 - 0.9 * ink[..., None])
 
 
 def convert(rgb, pixel_art, bg, dither, strength, only):
@@ -171,11 +242,19 @@ def main():
     ap.add_argument("--strength", type=float, default=40, help="bayer dither strength (default 40)")
     ap.add_argument("--only", help="use only these colours, e.g. 0,11,12,15,1 for greys")
     ap.add_argument("--crop", choices=["center", "top", "bottom"], default="center")
+    ap.add_argument("--vibrance", type=float, default=0, help="push muted colours before the crush (e.g. 1.5; 0 = off)")
+    ap.add_argument("--contrast", type=float, default=0, help="steepen brightness around the middle (e.g. 0.2; 0 = off)")
+    ap.add_argument("--grade", type=float, default=0, help="tint a grey picture: cool shadows, warm lights (1 = clear; 0 = off)")
+    ap.add_argument("--outline", type=float, default=0, help="ink lines on the dark side of edges (1 = main edges, 2 = more; 0 = off)")
     a = ap.parse_args()
 
     out = a.out or os.path.splitext(a.image)[0]
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     rgb, pixel_art = load(a.image, a.crop)
+    if (a.vibrance or a.contrast or a.grade) and not pixel_art:
+        rgb = vibrance(rgb, a.vibrance, a.contrast, a.grade)
+    if a.outline and not pixel_art:
+        rgb = outline(rgb, a.outline)
     only = [int(c) for c in a.only.split(",")] if a.only else list(range(16))
     idx, bg, clashed = convert(rgb, pixel_art, a.bg, a.dither, a.strength, only)
 
