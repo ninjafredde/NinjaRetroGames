@@ -38,6 +38,8 @@ c64/
 gameboy/
   tools/        toolchain (not in git)
   <game>/
+amiga/
+  tools/        img2amiga.py: pictures to IFF ILBM (32-colour ramps, clustered, or HAM6); no games yet
 ```
 
 Each game is self-contained apart from the toolchain in its machine's `tools/`
