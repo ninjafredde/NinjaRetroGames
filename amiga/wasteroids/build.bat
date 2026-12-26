@@ -6,7 +6,11 @@ rem WinUAE runs as an Amiga 500 (a500.uae). With no Kickstart it uses WinUAE's b
 rem AROS ROM, plus 2 MB fast RAM: AROS hangs booting a floppy without it (the game itself
 rem only uses chip RAM). Set KICKSTART to a real ROM file to run a strict A500 instead:
 rem   set KICKSTART=C:\roms\kick13.rom
-rem Test builds: set DEFS=-DTEST_ROCKS (rocks on the ship's line of fire) before build.bat
+rem Test builds: set DEFS= any of these before build.bat (set DEFS= to go back):
+rem   -DTEST_ROCKS   rocks held on the ship's line of fire
+rem   -DAUTOPLAY     the game holds right and fire itself
+rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
+rem   -DSHOW_LATE    the counter shows frames missed per 128 (should stay 0) instead of hits
 setlocal
 cd /d "%~dp0"
 set T=..\tools
@@ -16,6 +20,7 @@ if not exist src\gen mkdir src\gen
 rem art -> data the game includes (src\gen, not in git)
 python "%T%\png2tiles.py" art\tiles.png -o src\gen\tiles --planes 3 || exit /b 1
 python tools\map2bin.py art\map.txt -o src\gen\map || exit /b 1
+python tools\waves2bin.py art\waves.txt -o src\gen\waves || exit /b 1
 python "%T%\png2bitmap.py" art\back.png -o src\gen\back --sym BACK --planes 3 --repeat 352 || exit /b 1
 python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --mirror --mask || exit /b 1
 python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1

@@ -1,0 +1,254 @@
+# How Wasteroids works
+
+A tour of the Amiga game for someone who remembers the machine but doesn't read 68000
+assembly. Everything here is in `src/main.s`, which explains the same things again next to
+the code.
+
+![The opening screen](docs/start.png)
+
+## The short version
+
+Wasteroids boots from its own floppy, like the games of 1988 did: no Workbench, no files.
+The first two sectors of the disk load the game into memory and jump into it. The game then
+switches the operating system off and drives the Amiga's custom chips directly.
+
+Every fiftieth of a second, the game:
+
+1. reads the joystick
+2. moves the ship, the shots and the rocks
+3. checks what hit what
+4. draws the next picture into a hidden screen while you look at the other one
+5. swaps the two screens at the moment the TV's beam is below the picture
+
+Most of what you see is done by the chips, not the processor. Scrolling, parallax, the ship
+and the shots cost the processor almost nothing. Only the rocks are really drawn, and the
+blitter does that.
+
+## The machine
+
+An Amiga 500 is a 7 MHz 68000 processor sitting next to three custom chips. They share
+512 KB of "chip memory":
+
+| Chip | What it does here |
+|---|---|
+| **Agnus** | Reads memory for everyone (the picture, sprites, disk, sound) and owns two co-processors: the **copper** and the **blitter** |
+| **Denise** | Turns bitplanes and sprites into the picture on the TV |
+| **Paula** | Sound (step 5) and the floppy drive |
+| **CIA chips** | The fire button, and a counter of TV frames we use to measure timing |
+
+Everything the chips show or play must be in chip memory. On an A500 that's simply all
+of it, so the whole game lives there.
+
+The chips and the processor take turns on the same memory. The busier the picture, the less
+time the processor gets. That turned out to be the most important fact of all (see "The time
+budget" below).
+
+## From power-on to the game
+
+The disk is 880 KB, laid out by `tools/mkadf.py`:
+
+- **The bootblock** (first 1 KB, `src/boot.s`): Kickstart finds `DOS` and a checksum there and
+  runs the code. That code asks for one block of chip memory (about 260 KB: the game plus its
+  screens). It reads the game straight off the disk into that block, switches the drive motor
+  off, and jumps in. If it can't, the screen goes red (not enough memory) or orange (disk
+  error).
+- **The game** follows right after it, about 110 KB. Most of that is the back picture.
+- At the middle of the disk sits an empty AmigaDOS volume called WASTEROIDS. It's only there
+  so the disk looks normal to Kickstart.
+
+Because the game can land anywhere in memory, it's written so that it doesn't care where
+it is. Every address is "so many bytes from here" (position-independent code), and the
+assembler refuses anything else.
+
+## The picture, in layers
+
+From the back to the front:
+
+```
+  front   ┌──────────────────────────────────────────┐
+          │ sprites: Sparrow One, 3 shots, the counter│   drawn by Denise, no memory to clear
+          ├──────────────────────────────────────────┤
+          │ playfield 1: tiles + rocks (8 colours)    │   scrolls at full speed
+          ├──────────────────────────────────────────┤
+          │ playfield 2: the painted belt (8 colours) │   scrolls at 1/4 speed: parallax
+          ├──────────────────────────────────────────┤
+  back    │ the copper's sky: one colour per line     │   a gradient, costs nothing
+          └──────────────────────────────────────────┘
+```
+
+**Bitplanes.** An Amiga picture isn't stored as one byte per pixel. It's stored as
+*bitplanes*: one bit per pixel per plane. With 3 planes, each pixel has 3 bits, so 8
+colours. The A500 can show 6 planes, and with **dual playfield** switched on those 6 become
+two separate 3-plane pictures, one in front of the other. Colour 0 of each is see-through.
+That's the parallax: the front picture scrolls at full speed, the back one at a quarter.
+
+**The copper** is a tiny co-processor that runs a list of "wait for this line, then write
+this register" instructions in step with the TV's beam. Here it writes a new background
+colour every line, which makes the sky gradient. It also points the display at the right
+memory each frame and sets the scroll.
+
+## Scrolling
+
+The display shows 320 pixels of each line. To scroll by whole 16-pixel steps, the copper
+points the display 2 bytes further along in memory. To scroll by the pixels in between, a
+register (BPLCON1) delays the picture by 0-15 pixels. Between them, the picture moves smoothly
+one pixel at a time, and nothing gets redrawn to do it.
+
+The level is 128 tiles wide and loops. The front screen holds only 22 columns of tiles, in a
+**ring**, and the ring is kept twice side by side. Wherever the display starts, the next 21
+columns are always there in order. As a column scrolls out of sight on one side, the blitter
+copies the next one in, ready to scroll in from the other side.
+
+The back picture is simpler. It's 640 pixels wide, followed by a copy of its own first 352
+pixels, so it's never drawn at all, only pointed at.
+
+## Sparrow One and the shots: hardware sprites
+
+The Amiga has 8 **sprites**. Each is 16 pixels wide, as tall as you like, in 3 colours.
+Denise draws them on top of the playfields wherever you say, without touching the screen's
+memory. Each sprite is a list in memory: two position words, then the picture, a line at a
+time.
+
+- **The ship** is 32x16 in 15 colours. Two sprites **attached** together give one sprite with
+  15 colours instead of 3, and two such pairs side by side make 32 pixels. That's sprites 0-3.
+  Facing left uses a mirrored copy made when the game is built.
+- **The shots** are sprites 4, 5 and 6.
+- **Sprite 7** can't be used. Scrolling needs the display to fetch one extra word per line,
+  and that takes sprite 7's turn on the memory.
+- **The counter** at the top left reuses sprites 4-6. A sprite's list can carry on after it
+  ends, with new position words further down the screen. So the same sprite shows a bit of the
+  counter on lines 2-8, then a shot anywhere below line 11.
+
+![A rock splitting](docs/hit.png)
+
+## Rocks: blitter objects ("bobs")
+
+There aren't enough sprites for a screen full of rocks, so the rocks are *drawn* into the
+front playfield by the **blitter**. The blitter is a chip that copies and combines rectangles
+of memory while the processor does something else.
+
+Each rock has a picture and a **mask** (1 where the rock is). The blitter reads mask, picture
+and screen, and writes the screen back as
+
+    screen = (mask AND picture) OR (NOT mask AND screen)
+
+This is the classic "cookie cut": rock where the mask says, background everywhere else.
+On the way it shifts the rock 0-15 pixels to the right, so a rock can sit at any pixel even
+though memory comes in 16-pixel words. The screen keeps each line's 3 planes next to each
+other ("interleaved"), so one blit draws all 3 planes at once.
+
+Before a rock is drawn, the blitter saves the patch of background under it. Next frame it
+pastes the patch back, newest first, and the tiles reappear where the rock was.
+
+**Double buffering.** Drawing a rock while the beam is showing that part of the screen would
+flicker. So there are two front screens: you watch one while the next frame is drawn into the
+other, and they swap during the vertical blank. Each screen keeps its own scroll ring and its
+own list of saved patches.
+
+## Collisions
+
+- **Ship and terrain: pixel by pixel.** When the game is built, each of the ship's 16 lines
+  gets a 32-bit mask of where the ship is. At run time the game gathers the 32 tile pixels
+  under each line from the map and ANDs the two. Anything left over is a crash, so slopes,
+  crates and girders all count exactly as they're drawn.
+- **Ship and rocks, shots and rocks:** boxes a little smaller than the pictures, so a corner
+  that just touches doesn't count.
+- **A crash:** two explosions, a second with no ship, then it comes back at the first clear
+  height near the middle. It flashes for 2 seconds, and rocks can't hurt it while it does.
+
+## Waves and the counter
+
+`art/waves.txt` is the level designer's file. Each line is a wave: how many big rocks it has,
+how many can be about at once, and how fast they may drift:
+
+```
+; rocks at_once speed
+   4      2      4
+   6      2      6
+```
+
+A wave's first rocks appear in sight ahead of the ship, and the rest drift in from off the
+edge. When every rock and every half is gone, there's a short pause and the next wave starts.
+After the last line, it repeats. The counter shows **W** and the wave, then a rock and the
+**hits left**: 3 for each big rock (the rock itself, then its two halves) and 1 for each small
+one.
+
+![Wave 5](docs/wave.png)
+
+## The time budget
+
+A PAL frame is 20 ms, and everything has to fit in it, every frame. Miss and the game stutters.
+
+The emulator's "FPS: 49.9" turned out to mean nothing here. It counts the emulated TV, which
+always runs at 50. So the game got a test build (`SHOW_LATE`) that uses the CIA's frame
+counter to count the frames its own loop missed. With the emulator set to exact A500 timing,
+busy waves were missing up to 51 frames in 128: the game was running at about 30 frames a
+second, not 50.
+
+The cause is the shared memory. Six bitplanes take most of the memory's time while the
+picture is being drawn, and the 68000 has to wait for its turns. The processor had been
+copying every new column of tiles itself, about 1,500 words per column, nearly once a frame
+at full speed. Three changes fixed it:
+
+1. The blitter copies the columns instead, one tile (16 lines x 3 planes) per blit.
+2. **Blitter priority** (BLTPRI): the blitter takes every free memory turn, since the
+   processor only waits for it anyway.
+3. The view's place in the level is worked out once a frame, instead of once for every
+   rock in every test. That's a division, which is slow on a 68000.
+
+After that: 0 frames missed, right through wave 12.
+
+## How it's built
+
+```
+art/*.png, map.txt, waves.txt ──> Python converters ──> src/gen/*.bin
+                                   (tools/, ../tools/)        │
+src/main.s + src/boot.s ──> vasm (assembler) ──> game.bin, boot.bin
+                                                     │
+                     tools/mkadf.py ──> build/wasteroids.adf ──> WinUAE / A500 Mini / floppy
+```
+
+The art is plain **indexed PNGs**: tiles, the back picture, the ship, the rocks, the
+explosion. The converters turn them into bitplanes, sprite lists and masks. Anything that
+can save an indexed PNG can make art for the game: a paint program, a script, or
+NinjaGameStudio. All the art now is placeholders made by script.
+
+`build.bat` does all of it and starts the game in WinUAE.
+
+## First art from the studio (26 Dec, a lab test)
+
+The ship you fly is no longer a placeholder. It's John's Sparrow, drawn from the Waste of
+Space world in the Library: the same words and trained look the films and comics use. Here's
+how a 1344x768 picture became 32x16 Amiga pixels:
+
+1. **Words from the Library.** The prop *Sparrow Sleek*, version *john* ("painted gunmetal grey
+   with red stripes"), and its trained look. The studio asks for a dead-straight side view
+   on plain grey, like a technical drawing.
+2. **Drawn on the big PC, cut out.** The background is removed, leaving the ship alone.
+3. **Squeezed.** It's made brighter and punchier first (a dark grey ship turns to mud at
+   32 pixels), then shrunk to 32x12 and put on 15 colours from the Amiga's 4096, plus
+   see-through. Two of the colours are placed where the game wants them: the lightest in the
+   slots the shots and digits use, the reddest in the slots the shot tips and counter icons use.
+4. **The game's normal build** turns that PNG into sprite words, like any hand-drawn sprite.
+
+![The studio's picture, and the sprite made from it](docs/studio-ship-from.png)
+
+![John's Sparrow in the game](docs/studio-ship.png)
+
+The same Library can make the cutscenes. These are 320x256, 32-colour Amiga pictures (IFF
+files in `art/cutscenes/`, not in the game yet):
+
+![John in his cockpit](docs/studio-john-cockpit.png) ![John in the hangar](docs/studio-john-hangar.png)
+
+![The Dilettante](docs/studio-dilettante.png)
+
+## What's next
+
+- **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
+  ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
+  palette, then frames from a 3D model so the ship can bank.
+- **Step 5, sound:** Paula's four channels. Shots, explosions, the captain's radio squelch,
+  then music.
+- **Step 6, the game around it:** title picture, lives, launching from and docking with the
+  Dilettante, the captain's memos between waves.
+- **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

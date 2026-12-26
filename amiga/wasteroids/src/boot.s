@@ -35,6 +35,7 @@ boot:   move.l  a1,a5                   ; keep the IO request
         add.l   bsssize(pc),d0          ; the game + its cleared memory, in one piece
         move.l  #MEMF_CHIP|MEMF_CLEAR,d1
         jsr     AllocMem(a6)            ; d0 = address, or 0 if there is not enough
+        move.w  #$f00,d7                ; (red: not enough chip memory)
         tst.l   d0
         beq.s   .fail
         move.l  d0,a4
@@ -45,6 +46,7 @@ boot:   move.l  a1,a5                   ; keep the IO request
         move.l  gamesize(pc),IO_LENGTH(a1)
         move.l  #1024,IO_OFFSET(a1)     ; the game starts right after the bootblock
         jsr     DoIO(a6)
+        move.w  #$f80,d7                ; (orange: the disk couldn't be read)
         tst.b   31(a5)                  ; io_Error
         bne.s   .fail
 
@@ -55,8 +57,9 @@ boot:   move.l  a1,a5                   ; keep the IO request
 
         jmp     (a4)                    ; the game, never returns
 
-.fail:  moveq   #-1,d0                  ; tell Kickstart the boot failed
-        rts
+.fail:  move.w  #$7fff,$dff096           ; no going back: picture off, the screen in one colour
+        move.w  d7,$dff180
+        bra.s   .fail
 
         dcb.b   1016-(*-start),0
 bsssize:

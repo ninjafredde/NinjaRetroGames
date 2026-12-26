@@ -61,8 +61,8 @@ the radio. Code in `wasteroids/`.
 1. **Scroll.** One playfield scrolling sideways at a steady 50 fps, tiles from a PNG + a text map.
    **Done 2026-12-26:** 3 planes, 16x16 tiles (`art/tiles.png` via `png2tiles.py`), 128-column
    looping map (`art/map.txt`), a ring of 22 columns held twice, interleaved screen, BPLCON1 +
-   pointers from the copper; joystick speed both ways up to 6 px/frame. Columns drawn by the
-   CPU (~60 lines of time, fine for now; the blitter can take it over). Note: DDFSTRT $30 costs
+   pointers from the copper; joystick speed both ways up to 6 px/frame. Columns were drawn by
+   the CPU; since step 4d the blitter copies them, a tile (16 lines x 3 planes) per blit. Note: DDFSTRT $30 costs
    sprite 7's DMA, so step 3 has 7 sprites.
 2. **Parallax.** Dual playfield: back layer at 1/4 speed, copper gradient behind both.
    **Done 2026-12-26:** 6 planes, DBLPF; front = step 1's tiles (odd planes), back = `art/back.png`
@@ -90,7 +90,24 @@ the radio. Code in `wasteroids/`.
    against rocks (squares 3 px inside the pictures). A hit: two bursts, no ship for 1 s, back at
    the first clear height near the middle, flashing for 2 s while rocks can't hurt it (the
    terrain always can). No lives yet (step 6).
-   Next: 4d waves + a counter.
+   **4d done 2026-12-26:** waves from `art/waves.txt` (`tools/waves2bin.py`: big rocks, how many
+   at once, top drift speed; after the last the last repeats). A wave's first rocks appear in
+   sight ahead of the ship, the rest come in off the edge; when all of them and their halves are
+   gone, a 2 s pause and the next. The counter (top left: W + wave, rock + hits left, 3 per big
+   rock, 1 per small) is drawn into sprites 4-6 *above* the shots: a sprite list can go on
+   after its first use ends, so the same sprite shows the counter on lines 2-8 and a shot below.
+   **Timing, learnt the hard way:** WinUAE's FPS is the emulated display's (always 50), not
+   the game loop's. A `SHOW_LATE` test build counts frames the loop missed (CIA-A's TOD counts
+   frames): with `cycle_exact=true` it missed up to 51 in 128 in busy waves. Fixed by having the
+   blitter draw the scroll columns (the CPU was copying ~1,500 words a column while 6 planes
+   take most of the bus), BLTPRI on, and the view's place in the level worked out once a frame
+   instead of a division per rock test. Now 0 missed through wave 12.
+   Test builds (`set DEFS=...` before `build.bat`): `-DTEST_ROCKS`, `-DAUTOPLAY` (holds right +
+   fire: no key presses needed), `-DSHOW_LATE`, `-DDEBUG_TRAPS` (a crash draws its kind and
+   address as stripes). AROS sometimes takes 30 s or more to boot the floppy (or needs a
+   restart): grey for a while is AROS, not the game. The bootblock now shows red (not enough
+   chip memory) or orange (disk read failed) instead of handing back to Kickstart.
+   **Step 4 done.** Next: NinjaGameStudio art (below), then step 5.
 5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's
@@ -119,6 +136,21 @@ Steps 1-4 use art drawn by hand or by a script, so the game first learns what it
      Amiga-era games; NGS already makes ship/prop meshes from turnaround sheets.
   4. Amiga sprite slots on the game page (`ship`, `rock-big`, `rock-small`, `boom` ->
      `art/sprites/<slot>.png`). Prove it on Sparrow One first.
+- **Proven (26 Dec, lab, uncommitted in NGS):** `art/ship.png` is now John's Sparrow Sleek from
+  the Library (world `wasteofspace`, prop SPARROW SLEEK, version `john`, its fghtr LoRA), drawn
+  side-on by NGS's still workflow + cut-out, shrunk to 32x12 and put on 15 Amiga colours by
+  `NinjaGameStudio/lab/library_craft.py` (3/3 renders were true profiles; brighten 1.5,
+  contrast 1.4, colour 1.8 before shrinking or gunmetal goes to mud). Colours 11/15 get the
+  two lightest, 9/13 the two most colourful, so shots and the counter stay readable. Cutscene
+  pictures of John (cockpit, hangar) and the Dilettante in `art/cutscenes/*.iff`
+  (`lab/library_cutscene.py` + Platform pictures' converter). NGS got `crew.thing()` (a
+  Library prop's words: version paint, state, LoRA) and a fix: `@flight-overall` outfits were
+  drawn as the text itself.
+- **Next in NGS, smallest first:** a sprite kind `craft` (side view, facing right, the lab's
+  CAMERA) whose "Of" can be a Library prop + version; exact W x H for pixel art; an
+  "Amiga sprite" palette option (15 + see-through, 12-bit, slot rules from the game's
+  `ninja.json`); then the slots on the game page and sync. Rocks after: a prop with no
+  Library entry yet (add ROCK to the world's props first).
 
 ## Open questions
 

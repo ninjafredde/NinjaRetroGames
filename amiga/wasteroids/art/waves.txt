@@ -1,0 +1,11 @@
+; Wasteroids waves, one line each, in order. After the last wave its line repeats.
+;   rocks     big rocks in the wave (each takes 3 hits: the big one, then its two halves)
+;   at_once   big rocks about at the same time (1-4: the halves need room too)
+;   speed     how fast they may drift across, in eighths of a pixel per frame
+; rocks at_once speed
+   4      2      4
+   6      2      6
+   8      3      6
+  10      3      8
+  12      4      8
+  16      4     10

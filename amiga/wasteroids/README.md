@@ -2,17 +2,21 @@
 
 The C64 shooter [A Pain in the Asteroids](../../c64/pain-in-the-asteroids/), made again for the
 Amiga 500: horizontal, with parallax. 68000 assembly (vasm). It boots from its own floppy and
-takes the machine over. The plan and the steps are in [../PLAN.md](../PLAN.md).
+takes the machine over. The plan and the steps are in [../PLAN.md](../PLAN.md); how it all
+works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
 
-## Now: step 4, rocks and crashes
+![Wave 5: rocks coming in, the Dilettante behind](docs/wave.png)
+
+## Now: step 4 done, rocks in waves
 Sparrow One flies over a two-layer parallax asteroid belt: 16x16 tiles in front, a painted
 picture behind at a quarter of the speed (dual playfield), the copper sky behind both.
 The ship is made of hardware sprites (two attached pairs: 32x16 in 15 colours), the shots
 are three more sprites. Rocks drift through the belt, drawn by the blitter into a double
 buffered screen: shoot a big one and it splits in two small ones, shoot a small one and it
-explodes. There are always 3 big rocks about. Touch the terrain (pixel exact) or a rock and
-the ship explodes; it comes back a second later, flashing, and rocks can't hurt it until it
-stops. No lives or score yet.
+explodes. The rocks come in waves (`art/waves.txt`); the counter at the top left shows the
+wave (W) and the hits left in it (a big rock takes 3: itself and its two halves). Touch the
+terrain (pixel exact) or a rock and the ship explodes; it comes back a second later, flashing,
+and rocks can't hurt it until it stops. No lives, score or sound yet.
 
 Joystick in port 2:
 - left / right: turn that way and thrust; with nothing held it coasts to a stop. Facing right
@@ -24,11 +28,15 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
 
 - `build.bat` converts the art, builds `build/wasteroids.adf` and starts it in WinUAE
 - `build.bat norun` builds only
-- `set DEFS=-DTEST_ROCKS` then `build.bat`: a test build with the rocks held still on the ship's
-  line of fire (set `DEFS=` to go back)
+- test builds: `set DEFS=` one or more of these, then `build.bat` (`set DEFS=` to go back):
+  - `-DTEST_ROCKS` rocks held on the ship's line of fire
+  - `-DAUTOPLAY` the game holds right and fire by itself
+  - `-DSHOW_LATE` the counter shows frames the game missed in the last 128 instead of hits
+    (WinUAE's FPS is the emulated screen's, always 50: this is the game's own)
+  - `-DDEBUG_TRAPS` a crash stops the game and draws what and where as stripes
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
-- `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM
+- `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
 
 ## Editing the level
 - `art/tiles.png`: the tiles, 16x16 each, side by side. An **indexed** PNG of 8 colours
@@ -45,6 +53,12 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   sprite pair per 16 pixels, and the collision code reads one long per line. Its colours 9-11
   and 13-15 are also the shots' colours (sprites 4-6 share them), so keep 11 and 15 bright.
   `../tools/png2sprite.py` turns it into sprite lists.
+  Now drawn by NinjaGameStudio from the Waste of Space Library (John's Sparrow Sleek; see
+  HOW_IT_WORKS.md, "First art from the studio"); the hand-drawn placeholder is in git history.
+- `art/cutscenes/*.iff`: 320x256, 32-colour cutscene pictures from the studio (John in the
+  cockpit and the hangar, the Dilettante). Not used by the game yet.
+- `art/waves.txt`: the waves, a line each: big rocks in it, how many about at once (1-4), how
+  fast they may drift. After the last line, it repeats. `tools/waves2bin.py` reads it.
 - `art/rock_big.png` (32x32), `art/rock_small.png` (16x16), `art/boom.png` (4 frames of 16x16
   side by side): the rocks and the explosion, indexed PNGs in the **tiles' palette** (they are
   drawn into the same playfield), colour 0 see-through. `../tools/png2bob.py` turns them into
@@ -70,9 +84,13 @@ The game must be position independent (it runs wherever the memory happens to be
 every address is taken relative to the program counter, `lea label(pc),a0`.
 `vasm -pic` stops the build if something isn't.
 
+If the bootblock can't start the game the screen goes one colour: red, not enough chip memory;
+orange, the disk couldn't be read.
+
 ## Kickstart
 With no Kickstart, WinUAE uses its built-in free AROS ROM, plus 2 MB fast RAM because AROS
-hangs booting a floppy without it. The game only uses chip RAM. To use a real Kickstart
+hangs booting a floppy without it. The game only uses chip RAM. AROS sometimes takes half a
+minute to boot the floppy, or doesn't (grey screen): wait, or start WinUAE again. To use a real Kickstart
 (from your own Amiga, or from Amiga Forever):
 
     set KICKSTART=C:\roms\kick13.rom

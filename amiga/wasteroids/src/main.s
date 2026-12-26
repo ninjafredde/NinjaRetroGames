@@ -13,7 +13,8 @@
 ; coasts to a stop), up/down climbs and dives, fire shoots.
 ; Rocks drift through the belt (art/rock_big.png): shoot a big one and it splits into two small
 ; ones (art/rock_small.png) that fly off diagonally; shoot a small one and it explodes
-; (art/boom.png). There are always 3 big rocks about.
+; (art/boom.png). They come in waves (art/waves.txt); the counter at the top left shows the
+; wave and the hits left in it.
 ; Fly into the terrain or a rock and the ship explodes; a moment later it comes back, flashing,
 ; and rocks can't hurt it until it stops.
 ;
@@ -45,6 +46,9 @@
 ; sprites 0-3. The shots are sprites 4, 5 and 6 (3 colours each: COLOR25-27 for 4 and 5,
 ; COLOR29-31 for 6, which are also ship colours). Sprite 7 can't be used: fetching the extra
 ; word for the scroll (DDFSTRT $30) takes its DMA time.
+; A sprite can be used again further down the screen once it has ended: its list just goes on
+; with new position words. So sprites 4-6 first show the counter at the top (lines 2-8),
+; then the shots, which never go above line 11.
 ; Facing left uses a mirrored copy of the ship's sprites, made at build time (png2sprite.py).
 ;
 ; HOW THE PARALLAX WORKS: DUAL PLAYFIELD
@@ -85,6 +89,7 @@
         include "gen/rock_big.i"        ; BIG_W, BIG_H, BIG_FRAMES, BIG_WORDS, BIG_BYTES
         include "gen/rock_small.i"      ; SMALL_...
         include "gen/boom.i"            ; BOOM_...
+        include "gen/waves.i"           ; WAVES: lines in art/waves.txt
 
 CUSTOM          = $dff000               ; the custom chips' registers, offsets below
 DMACONR         = $002
@@ -161,7 +166,6 @@ MAX_ROCKS       = MAX_BOBS
 BIG             = 1
 SMALL           = 2
 BOOM            = 3
-BIG_ROCKS       = 3                     ; big rocks about at once
 ROCK_TOP        = 8                     ; big rocks bounce between this and as far from the bottom
 SPLIT_VX        = 16                    ; the halves fly off at 2 pixels a frame along the shot...
         ifd     TEST_ROCKS
@@ -174,6 +178,17 @@ BIG_FAR         = 160                   ; a big rock this far off the display is
 ROCK_EDGE       = 3                     ; the ship touches a rock this far inside its square
 DEAD_TIME       = 50                    ; frames from the ship exploding to it coming back
 SAFE_TIME       = 100                   ; frames it flashes after, and rocks can't hurt it
+WAVE_GAP        = 100                   ; frames between a wave's last rock and the next wave
+
+; The wave under way (at wv)
+WV_NUM          = 0                     ; .w its number, from 1
+WV_ROCKS        = 2                     ; .w big rocks in it (art/waves.txt)
+WV_ONCE         = 4                     ; .w big rocks about at once
+WV_SPEED        = 6                     ; .w top drift speed, 1/8 pixels per frame
+WV_SPAWNED      = 8                     ; .w big rocks sent in so far
+WV_GAP          = 10                    ; .w frames to the next wave, 0 = under way
+WV_LEFT         = 12                    ; .w hits left, for the counter
+WV_SIZE         = 14
 
         ifne    SHIP_W-32
         fail    "ship_terrain expects a 32 pixel wide ship (one long of mask per line)"
@@ -197,7 +212,15 @@ SHOT_SPEED      = 10                    ; pixels per frame across the screen
 SHOT_GAP        = 6                     ; frames between shots while fire is held
 SHOT_H          = 2                     ; lines
 SHOT_SIZE       = 6                     ; a shot: direction (0 = free), x, y
-SHOT_SPRITE     = (2+SHOT_H*2+2)*2      ; bytes of a shot's sprite list
+COUNTER_X       = 8                     ; the counter: where on the display
+COUNTER_Y       = 2
+COUNTER_H       = 7                     ; lines (the font's height)
+COUNTER_GAP     = 24                    ; pixels from one sprite of it to the next
+SHOT_LIST       = 4+COUNTER_H*4         ; a shot's own position words: after the counter's
+SHOT_SPRITE     = SHOT_LIST+(2+SHOT_H*2+2)*2 ; bytes of a shot sprite's whole list
+        ifgt    COUNTER_Y+COUNTER_H+2-(SHIP_TOP+SHIP_GUN_Y)
+        fail    "a shot could start before the counter on its sprite has ended"
+        endif
 
 ; Wait for the blitter to finish its blit (DMACONR bit 14, BBUSY, is bit 6 of the high byte).
 WAITBLIT macro
@@ -220,6 +243,18 @@ start:
         addq.l  #8,a0
         dbf     d0,.spr
 
+        ifd     DEBUG_TRAPS             ; test build: a crash shows where it happened
+        lea     trap_bus(pc),a0
+        move.l  a0,$08.w                ; bus error
+        lea     trap_address(pc),a0
+        move.l  a0,$0c.w                ; address error
+        lea     trap_other(pc),a0       ; illegal, divide by 0, CHK, TRAPV, privilege, trace,
+        lea     $10.w,a1                ; line A, line F
+        moveq   #8-1,d0
+.vec:   move.l  a0,(a1)+
+        dbf     d0,.vec
+        endif
+
         lea     start(pc),a0            ; where the far-off parts are: the start + a fixed
         move.l  a0,d0                   ; distance (label - start is a plain number, so the
         add.l   #back-start,d0          ; code stays position independent)
@@ -239,30 +274,64 @@ start:
         add.l   #SAVES_SIZE,d1
         move.l  d1,SCR_SIZE+SCR_SAVES(a5)
 
+        move.w  #$8240,DMACON(a6)       ; the blitter now (it draws the columns), no picture yet
         bsr     build_copper
         move.l  #START_X*8,d0           ; the view's position, in 1/8 pixels
         lea     view_x(pc),a0
         move.l  d0,(a0)
-        bsr.s   fill_ring               ; both screens: the whole ring at the view
+        bsr     set_view_lx
+        bsr     fill_ring               ; both screens: the whole ring at the view
         lea     SCR_SIZE(a5),a5
-        bsr.s   fill_ring
-        moveq   #BIG_ROCKS-1,d7         ; the first rocks, in sight
-        move.w  #120,d3
-.rocks: bsr     free_rock
-        bsr     spawn_big
-        add.w   #70,d3
-        dbf     d7,.rocks
+        bsr     fill_ring
+        lea     shot_sprites(pc),a0     ; the counter's place on sprites 4-6
+        moveq   #COUNTER_X,d0
+        moveq   #COUNTER_Y,d1
+        moveq   #COUNTER_H,d2
+        moveq   #0,d3
+        moveq   #SHOTS-1,d7
+.counter:
+        bsr     set_sprite
+        add.w   #COUNTER_GAP,d0
+        lea     SHOT_SPRITE(a0),a0
+        dbf     d7,.counter
+        lea     wv(pc),a4               ; wave 1
+        bsr     next_wave
         bsr     show_screen
 
         lea     copper(pc),a0
         move.l  a0,COP1LC(a6)
         move.w  d0,COPJMP1(a6)
         bsr     update_sprites
-        move.w  #$83e0,DMACON(a6)       ; SET + DMAEN (master) + BPLEN (bitplanes) + COPEN (copper)
-                                        ; + BLTEN (blitter) + SPREN (sprites)
+        move.w  #$87e0,DMACON(a6)       ; SET + DMAEN (master) + BPLEN (bitplanes) + COPEN (copper)
+                                        ; + BLTEN (blitter) + SPREN (sprites) + BLTPRI (the
+                                        ; blitter goes first: the CPU only waits for it anyway)
+        ifd     SHOW_LATE
+        lea     tod_last(pc),a0
+        move.b  $bfe801,(a0)
+        endif
 
 main_loop:
         bsr     wait_vblank
+        ifd     SHOW_LATE               ; test build: count frames the loop didn't make in time
+        move.b  $bfe801,d0              ; CIA-A's TOD low byte counts frames (vertical syncs)
+        lea     tod_last(pc),a0
+        move.b  d0,d1
+        sub.b   (a0),d1                 ; frames since the last time round: 1 if on time
+        move.b  d0,(a0)
+        subq.b  #1,d1
+        bls.s   .on_time
+        lea     late(pc),a0
+        ext.w   d1
+        add.w   d1,(a0)
+.on_time:
+        moveq   #127,d0                 ; every 128 times round: show how many were missed
+        and.w   frame(pc),d0
+        bne.s   .shown
+        lea     late(pc),a0
+        move.w  (a0),2(a0)              ; late_shown
+        clr.w   (a0)
+.shown:
+        endif
         bsr     show_screen             ; last frame's drawing goes on show (the copper list)...
         bsr     update_sprites          ; ...and the sprites where they were when it was drawn
         bsr     read_joystick           ; then the next frame: the ship's speed and height,
@@ -271,11 +340,54 @@ main_loop:
         bsr     move_rocks
         bsr     hit_rocks
         bsr     check_ship
-        bsr     spawn_rocks
+        bsr     run_wave
         bsr     render                  ; and drawn into the screen not on show
         lea     frame(pc),a0
         addq.w  #1,(a0)
         bra.s   main_loop
+
+        ifd     DEBUG_TRAPS
+; A crash: no more DMA, and the screen shows what and where, over and over. The top band is the
+; kind (red bus error, yellow address error, blue other); below it 20 stripes, one per bit of
+; the crashing instruction's distance from start, bit 19 first: light = 1, dark = 0.
+trap_bus:
+        move.w  #$f00,d6
+        move.l  10(sp),d7               ; bus and address errors push 8 more bytes first
+        bra.s   trap_show
+trap_address:
+        move.w  #$ff0,d6
+        move.l  10(sp),d7
+        bra.s   trap_show
+trap_other:
+        move.w  #$00f,d6
+        move.l  2(sp),d7
+trap_show:
+        lea     CUSTOM,a6
+        move.w  #$7fff,DMACON(a6)
+        move.w  #$7fff,INTENA(a6)
+        lea     start(pc),a0
+        sub.l   a0,d7
+.frame: move.l  VPOSR(a6),d0            ; wait for line 20
+        and.l   #$1ff00,d0
+        cmp.l   #20<<8,d0
+        bne.s   .frame
+        move.w  d6,$180(a6)
+        moveq   #19,d5                  ; then a stripe of 10 lines per bit
+        move.w  #40,d4
+.bit:   move.l  VPOSR(a6),d0
+        and.l   #$1ff00,d0
+        lsr.l   #8,d0
+        cmp.w   d4,d0
+        bne.s   .bit
+        move.w  #$222,d1
+        btst    d5,d7
+        beq.s   .set
+        move.w  #$eee,d1
+.set:   move.w  d1,$180(a6)
+        add.w   #10,d4
+        dbf     d5,.bit
+        bra.s   .frame
+        endif
 
 ; A screen's whole ring of columns at the view (a5 = the screen).
 fill_ring:
@@ -310,6 +422,9 @@ wait_vblank:
 ; other frame. Up/down: climb and dive. Fire: shoot. The view moves on by the speed.
 read_joystick:
         move.w  JOY1DAT(a6),d0
+        ifd     AUTOPLAY                ; test build: right held (bits 1 and 0, so not down)
+        moveq   #3,d0
+        endif
         move.w  dead(pc),d1
         beq.s   .live
         moveq   #0,d0                   ; exploded: nobody at the stick
@@ -351,6 +466,7 @@ read_joystick:
         ext.l   d1
         lea     view_x(pc),a0
         add.l   d1,(a0)
+        bsr     set_view_lx
 
         move.w  ship_y(pc),d3           ; up and down
         btst    #8,d2
@@ -379,8 +495,10 @@ read_joystick:
         rts
 .ready: move.w  dead(pc),d1
         bne.s   .no_fire
+        ifnd    AUTOPLAY                ; (test build: fire held)
         btst    #7,CIAA_PRA             ; 0 = held
         bne.s   .no_fire
+        endif
         bsr.s   fire_shot
 .no_fire:
         rts
@@ -494,21 +612,72 @@ update_sprites:
 .shots: lea     shots(pc),a4            ; sprites 4-6
         lea     shot_sprites(pc),a2
         moveq   #SHOTS-1,d7
-.shot:  lea     null_sprite(pc),a0
+.shot:  lea     SHOT_LIST(a2),a0        ; after the counter:
+        clr.l   (a0)                    ; no shot, the list ends there
         tst.w   (a4)
         beq.s   .point
-        move.l  a2,a0
         move.w  2(a4),d0
         move.w  4(a4),d1
         moveq   #SHOT_H,d2
         moveq   #0,d3
         bsr     set_sprite
-.point: bsr     point_sprite
+.point: move.l  a2,a0
+        bsr     point_sprite
         addq.l  #SHOT_SIZE,a4
         lea     SHOT_SPRITE(a2),a2
         dbf     d7,.shot
         lea     null_sprite(pc),a0      ; sprite 7: nothing
-        bra     point_sprite
+        bsr     point_sprite
+
+        lea     shot_sprites+4(pc),a0   ; the counter: sprite 4 the wave, 5 the hits left
+        lea     glyph_wave(pc),a1
+        move.w  wv+WV_NUM(pc),d0
+        bsr.s   draw_number
+        lea     shot_sprites+SHOT_SPRITE+4(pc),a0
+        lea     glyph_rock(pc),a1
+        move.w  wv+WV_LEFT(pc),d0
+        ifd     SHOW_LATE               ; test build: frames missed instead of hits left
+        move.w  late_shown(pc),d0
+        endif
+        cmp.w   #99,d0
+        bls.s   draw_number
+        moveq   #99,d0                  ; (and on into draw_number)
+
+; A counter sprite's 7 lines: an icon in colour 1 at its left, then a number in colour 3
+; (blank tens under 10). a0 = the lines (DATA, DATB), a1 = the icon, d0 = 0-99.
+; Each glyph is 7 bytes, a line each, the leftmost pixel in bit 7.
+NUMBER_TENS     = 7                     ; the digits' pixels in the sprite
+NUMBER_UNITS    = 12
+draw_number:
+        ext.l   d0
+        divu    #10,d0                  ; tens, units in the high word
+        tst.w   d0
+        bne.s   .tens
+        move.w  #10,d0                  ; glyph 10: blank (only the low word: units are above)
+.tens:  lea     digits(pc),a2
+        move.w  d0,d1
+        mulu    #COUNTER_H,d1
+        lea     (a2,d1.w),a3
+        swap    d0
+        mulu    #COUNTER_H,d0
+        lea     (a2,d0.w),a2
+        moveq   #COUNTER_H-1,d7
+.line:  moveq   #0,d1                   ; the digits' pixels: shift the byte to its place
+        move.b  (a3)+,d1
+        lsl.w   #8,d1
+        lsr.w   #NUMBER_TENS,d1
+        moveq   #0,d2
+        move.b  (a2)+,d2
+        lsr.w   #NUMBER_UNITS-8,d2      ; (<< 8 >> 12: a shift takes at most 8 at once)
+        or.w    d2,d1
+        moveq   #0,d2
+        move.b  (a1)+,d2
+        lsl.w   #8,d2                   ; the icon's
+        or.w    d1,d2
+        move.w  d2,(a0)+                ; DATA: colour bit 0, icon and digits
+        move.w  d1,(a0)+                ; DATB: colour bit 1, digits only
+        dbf     d7,.line
+        rts
 
 ; A sprite's position words. a0 = its list, d0 = x, d1 = y (on the display), d2 = height,
 ; d3 = $80 to attach it to the sprite before it.
@@ -634,6 +803,8 @@ catch_up:
 
 ; ---------------------------------------------------------------------------
 ; Draw world column d0 (16 tiles) into both copies of its ring column, on screen a5.
+; The blitter copies each tile: its 16 lines x 3 planes are 48 words in a row in tiles.bin,
+; and 48 rows of one word on the interleaved screen (each PLANE_W bytes below the last).
 draw_column:
         move.l  d0,d1
         divu    #RING,d1
@@ -647,24 +818,25 @@ draw_column:
         lea     map(pc),a2
         adda.w  d0,a2
         lea     tiles(pc),a3
+        WAITBLIT
+        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy
+        move.l  #-1,BLTAFWM(a6)
+        move.w  #0,BLTAMOD(a6)          ; the tile: packed
+        move.w  #PLANE_W-2,BLTDMOD(a6)  ; the screen: on to the next plane line
         moveq   #MAP_H-1,d7
 .row:   moveq   #0,d3
         move.b  (a2)+,d3                ; tile number
         mulu    #TILE_BYTES,d3
         lea     (a3,d3.l),a0
-        move.l  a1,a4
-        moveq   #TILE-1,d6
-.line:  move.w  (a0)+,d4                ; plane 0
-        move.w  d4,(a4)
-        move.w  d4,RING*2(a4)           ; the second copy, 44 bytes on
-        move.w  (a0)+,d4                ; plane 1
-        move.w  d4,PLANE_W(a4)
-        move.w  d4,PLANE_W+RING*2(a4)
-        move.w  (a0)+,d4                ; plane 2
-        move.w  d4,PLANE_W*2(a4)
-        move.w  d4,PLANE_W*2+RING*2(a4)
-        lea     LINE_W(a4),a4
-        dbf     d6,.line
+        WAITBLIT
+        move.l  a0,BLTAPT(a6)
+        move.l  a1,BLTDPT(a6)
+        move.w  #(TILE*PLANES)<<6|1,BLTSIZE(a6)
+        lea     RING*2(a1),a4           ; and the second copy, 44 bytes on
+        WAITBLIT
+        move.l  a0,BLTAPT(a6)
+        move.l  a4,BLTDPT(a6)
+        move.w  #(TILE*PLANES)<<6|1,BLTSIZE(a6)
         lea     LINE_W*TILE(a1),a1      ; the next row of tiles
         dbf     d7,.row
         rts
@@ -715,7 +887,7 @@ restore_bobs:                           ; a5 = the screen
         move.w  8(a2),BLTSIZE(a6)       ; go
         dbf     d7,.bob
         clr.w   SCR_COUNT(a5)
-        WAITBLIT                        ; done before the CPU draws columns here
+        WAITBLIT                        ; done before the columns are drawn here
 .done:  rts
 
 ; Cut a bob into screen a5, saving the background under it first.
@@ -850,10 +1022,7 @@ draw_rocks:
 ; d0 = rock a0's x on the display: its place in the level less the view's, the short way
 ; round the loop.
 rock_dx:
-        move.l  view_x(pc),d1
-        lsr.l   #3,d1
-        divu    #LEVEL_W,d1
-        swap    d1                      ; the view's place in the level
+        move.w  view_lx(pc),d1          ; the view's place in the level
         move.l  ROCK_X(a0),d0
         lsr.l   #3,d0
         sub.w   d1,d0
@@ -903,12 +1072,15 @@ move_rocks:
         neg.w   ROCK_VY(a0)
         move.w  #(LINES-BIG_H-ROCK_TOP)*8,d0
 .store: move.w  d0,ROCK_Y(a0)
-        bsr     rock_dx                 ; left far behind: let it go, a new one comes ahead
+        bsr     rock_dx                 ; left far behind: let it go, it comes again ahead
         cmp.w   #-BIG_FAR,d0
-        blt.s   .free
+        blt.s   .let_go
         cmp.w   #VIS_W+BIG_FAR,d0
-        bgt.s   .free
-        bra.s   .next
+        ble.s   .next
+.let_go:
+        lea     wv+WV_SPAWNED(pc),a1
+        subq.w  #1,(a1)
+        bra.s   .free
 .small: move.w  d0,ROCK_Y(a0)
         cmp.w   #-SMALL_H*8,d0
         blt.s   .free
@@ -1011,31 +1183,96 @@ free_rock:
 .found: moveq   #1,d0
         rts
 
-; Keep BIG_ROCKS big rocks about: a new one comes in just off the display, ahead of the ship.
-spawn_rocks:
-        lea     rocks(pc),a0
+; ---------------------------------------------------------------------------
+; Waves (art/waves.txt): each sends in its big rocks, a few at a time, just off the display
+; ahead of the ship. When they and all their halves are gone: a pause, then the next wave.
+; Hits left (the counter): 3 for each big rock to come or about, 1 for each small one.
+run_wave:
+        lea     wv(pc),a4
+        tst.w   WV_GAP(a4)
+        beq.s   .on
+        subq.w  #1,WV_GAP(a4)
+        beq     next_wave
+        rts
+.on:    lea     rocks(pc),a0            ; count the big and the small ones about
         moveq   #0,d1
+        moveq   #0,d2
         moveq   #MAX_ROCKS-1,d0
-.count: cmp.w   #BIG,(a0)
+.count: move.w  (a0),d3
+        cmp.w   #BIG,d3
         bne.s   .not_big
         addq.w  #1,d1
 .not_big:
+        cmp.w   #SMALL,d3
+        bne.s   .not_small
+        addq.w  #1,d2
+.not_small:
         lea     ROCK_SIZE(a0),a0
         dbf     d0,.count
-        cmp.w   #BIG_ROCKS,d1
+        move.w  WV_ROCKS(a4),d0
+        sub.w   WV_SPAWNED(a4),d0
+        add.w   d1,d0
+        mulu    #3,d0
+        add.w   d2,d0
+        move.w  d0,WV_LEFT(a4)
+        bne.s   .more
+        move.w  #WAVE_GAP,WV_GAP(a4)    ; all gone
+        rts
+.more:  cmp.w   WV_ONCE(a4),d1          ; room for another big one?
         bhs.s   .done
-        bsr.s   free_rock
+        move.w  WV_SPAWNED(a4),d0
+        cmp.w   WV_ROCKS(a4),d0
+        bhs.s   .done
+        bsr     free_rock
         beq.s   .done
+        addq.w  #1,WV_SPAWNED(a4)
         bsr     random
         and.w   #127,d0
         move.w  facing(pc),d1
         bne.s   .left
         move.w  #VIS_W+16,d3            ; facing right: off the right edge
         add.w   d0,d3
-        bra.s   spawn_big
+        bra     spawn_big
 .left:  move.w  #-BIG_W-16,d3           ; facing left: off the left edge
         sub.w   d0,d3
-        bra.s   spawn_big
+        bra     spawn_big
+.done:  rts
+
+; The next wave (a4 = wv): its line of art/waves.txt (after the last, the last again), and
+; its first big rocks straight away, in sight ahead of the ship.
+next_wave:
+        cmp.w   #99,WV_NUM(a4)
+        bhs.s   .num
+        addq.w  #1,WV_NUM(a4)
+.num:   move.w  WV_NUM(a4),d0
+        subq.w  #1,d0
+        cmp.w   #WAVES,d0
+        blo.s   .line
+        move.w  #WAVES-1,d0
+.line:  mulu    #6,d0
+        lea     waves(pc),a0
+        adda.w  d0,a0
+        move.w  (a0)+,WV_ROCKS(a4)
+        move.w  (a0)+,WV_ONCE(a4)
+        move.w  (a0)+,WV_SPEED(a4)
+        clr.w   WV_SPAWNED(a4)
+        move.w  WV_ONCE(a4),d7
+        subq.w  #1,d7
+        move.w  #150,d3                 ; facing right: from x 150 on to the right
+        moveq   #60,d4
+        move.w  facing(pc),d0
+        beq.s   .first
+        move.w  #VIS_W-150-BIG_W,d3     ; facing left: the same to the left
+        moveq   #-60,d4
+.first: move.w  WV_SPAWNED(a4),d0
+        cmp.w   WV_ROCKS(a4),d0
+        bhs.s   .done
+        bsr     free_rock
+        beq.s   .done
+        addq.w  #1,WV_SPAWNED(a4)
+        bsr.s   spawn_big
+        add.w   d4,d3
+        dbf     d7,.first
 .done:  rts
 
 ; A big rock in slot a0, at x d3 on the display, somewhere up or down, drifting a little.
@@ -1053,8 +1290,12 @@ spawn_big:
         move.w  #110*8,ROCK_Y(a0)
         endif
         bsr     random
-        and.w   #15,d0
-        subq.w  #8,d0                   ; -1 to +7/8 pixel a frame across
+        move.w  wv+WV_SPEED(pc),d1      ; across: -speed to +speed
+        add.w   d1,d1
+        addq.w  #1,d1
+        mulu    d1,d0
+        swap    d0
+        sub.w   wv+WV_SPEED(pc),d0
         move.w  d0,ROCK_VX(a0)
         bsr     random
         and.w   #7,d0
@@ -1067,12 +1308,20 @@ spawn_big:
         endif
         rts
 
-; Rock a0's place in the level: d3 pixels across the display (round the level's loop).
-rock_at:
+; view_lx = the view's place in the level, 0 to LEVEL_W-1 pixels: once each time it moves,
+; rather than a division for every rock.
+set_view_lx:
         move.l  view_x(pc),d1
         lsr.l   #3,d1
         divu    #LEVEL_W,d1
-        swap    d1                      ; the view's place in the level
+        swap    d1
+        lea     view_lx(pc),a1
+        move.w  d1,(a1)
+        rts
+
+; Rock a0's place in the level: d3 pixels across the display (round the level's loop).
+rock_at:
+        move.w  view_lx(pc),d1          ; the view's place in the level
         add.w   d3,d1
         ext.l   d1
         bpl.s   .x_low
@@ -1327,6 +1576,7 @@ build_copper:
 ; ---------------------------------------------------------------------------
 back_at:        dc.l    0               ; the back picture's address
 view_x:         dc.l    0               ; the view's left edge, in 1/8 pixels
+view_lx:        dc.w    0               ; its place in the level, pixels (set_view_lx)
 drawn:          dc.w    0               ; the screen drawn last frame (0 or 1): on show next
 seed:           dc.w    $1234
 scrs:           dcb.b   2*SCR_SIZE,0    ; the two screens' bookkeeping
@@ -1339,6 +1589,12 @@ ship_y:         dc.w    120
 fire_wait:      dc.w    0               ; frames until the next shot
 dead:           dc.w    0               ; frames until the exploded ship comes back, 0 = flying
 safe:           dc.w    0               ; frames rocks can't hurt it (flashing)
+wv:             dcb.b   WV_SIZE,0       ; the wave under way
+        ifd     SHOW_LATE
+late:           dc.w    0               ; frames the main loop missed (so far in this 128)
+late_shown:     dc.w    0               ; ... in the last 128 times round
+tod_last:       dc.w    0
+        endif
 shots:          dcb.b   SHOTS*SHOT_SIZE,0
 
 ; Colours are 12 bits, $0RGB, 16 steps per gun.
@@ -1358,14 +1614,36 @@ ship_palette:   incbin  "gen/ship_pal.bin"
 ; Sprite lists (sprite DMA reads these, so they live in chip memory like everything here).
 ship_sprites:   incbin  "gen/ship.bin"  ; png2sprite.py: art/ship.png, then mirrored
 ship_mask:      incbin  "gen/ship_mask.bin" ; a long per line: where the ship is, for collisions
-shot_sprites:                           ; 3 shots: position words, 2 lines, the end
+shot_sprites:                           ; sprites 4-6: the counter, then a shot
         rept    SHOTS
-        dc.w    0,0                     ; SPRxPOS, SPRxCTL (update_sprites)
+        dc.w    0,0                     ; the counter's SPRxPOS, SPRxCTL (start)
+        dcb.w   COUNTER_H*2,0           ; its lines (draw_number; sprite 6's stay empty)
+        dc.w    0,0                     ; the shot's (update_sprites): 0,0 = none, the end
         dc.w    $3ffc,$0ff0             ; DATA, DATB: colour 1 at the ends, 3 in the middle
         dc.w    $3ffc,$0ff0
         dc.w    0,0
         endr
 null_sprite:    dc.w    0,0             ; a sprite that ends before it begins
+
+; The counter's font: 7 bytes a glyph, a byte a line, the leftmost pixel in bit 7.
+digits: dc.b    $60,$90,$90,$90,$90,$90,$60     ; 0
+        dc.b    $40,$c0,$40,$40,$40,$40,$e0     ; 1
+        dc.b    $60,$90,$10,$20,$40,$80,$f0     ; 2
+        dc.b    $e0,$10,$10,$60,$10,$10,$e0     ; 3
+        dc.b    $90,$90,$90,$f0,$10,$10,$10     ; 4
+        dc.b    $f0,$80,$e0,$10,$10,$90,$60     ; 5
+        dc.b    $60,$80,$80,$e0,$90,$90,$60     ; 6
+        dc.b    $f0,$10,$20,$20,$40,$40,$40     ; 7
+        dc.b    $60,$90,$90,$60,$90,$90,$60     ; 8
+        dc.b    $60,$90,$90,$70,$10,$10,$60     ; 9
+        dc.b    0,0,0,0,0,0,0                   ; blank
+glyph_wave:
+        dc.b    $88,$88,$88,$a8,$a8,$d8,$88     ; W
+glyph_rock:
+        dc.b    $30,$78,$dc,$fc,$f8,$78,$30     ; a rock
+        even                            ; (the font is 91 bytes: words must start even)
+waves:  incbin  "gen/waves.bin"         ; waves2bin.py: art/waves.txt
+        even
 
 ; Bobs (the blitter reads these, so they too live in chip memory).
 rock_big:       incbin  "gen/rock_big.bin"   ; png2bob.py: art/rock_big.png

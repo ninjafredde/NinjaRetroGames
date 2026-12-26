@@ -4,6 +4,7 @@ kickstart_rom_file=:AROS
 cpu_type=68000
 cpu_speed=real
 cpu_compatible=true
+cycle_exact=true
 chipset=ocs
 chipset_compatible=A500
 ntsc=false
