@@ -16,6 +16,7 @@ rem art -> data the game includes (src\gen, not in git)
 python "%T%\png2tiles.py" art\tiles.png -o src\gen\tiles --planes 3 || exit /b 1
 python tools\map2bin.py art\map.txt -o src\gen\map || exit /b 1
 python "%T%\png2bitmap.py" art\back.png -o src\gen\back --sym BACK --planes 3 --repeat 352 || exit /b 1
+python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --mirror || exit /b 1
 
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc -o build\game.bin src\main.s || exit /b 1

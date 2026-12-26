@@ -4,14 +4,19 @@ The C64 shooter [A Pain in the Asteroids](../../c64/pain-in-the-asteroids/), mad
 Amiga 500: horizontal, with parallax. 68000 assembly (vasm). It boots from its own floppy and
 takes the machine over. The plan and the steps are in [../PLAN.md](../PLAN.md).
 
-## Now: step 2, parallax
-An asteroid belt of 16x16 tiles scrolls sideways a pixel at a time, 50 frames a second. Behind
-it a painted picture (stars, distant rocks and a ridge, the Dilettante far off) scrolls at a
-quarter of the speed, and behind both the copper sky shows through. That's dual playfield: the
-Amiga's 6 bitplanes as two separate 3-plane pictures, each with its own scroll (see the top of
-`src/main.s`). Joystick in port 2: right speeds up, left slows down and on into reverse
-(up to 6 pixels a frame either way), fire brakes. In WinUAE the joystick is the cursor keys,
-fire = right Ctrl (F12 -> Game ports for a real pad).
+## Now: step 3, Sparrow One
+Sparrow One flies over a two-layer parallax asteroid belt: 16x16 tiles in front, a painted
+picture behind at a quarter of the speed (dual playfield), the copper sky behind both.
+The ship is made of hardware sprites (two attached pairs: 32x16 in 15 colours), the shots
+are three more sprites. No collisions yet: it flies through rock (step 4).
+
+Joystick in port 2:
+- left / right: turn that way and thrust; with nothing held it coasts to a stop. Facing right
+  the ship glides to the left third of the screen, facing left to the right third.
+- up / down: climb and dive
+- fire: shoot (up to 3 shots at once)
+
+In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports for a real pad).
 
 - `build.bat` converts the art, builds `build/wasteroids.adf` and starts it in WinUAE
 - `build.bat norun` builds only
@@ -29,7 +34,11 @@ fire = right Ctrl (F12 -> Game ports for a real pad).
 - `art/back.png`: the back picture, 640x256, an indexed PNG of 8 colours; colour 0 is
   see-through (the sky). It loops sideways, so its right edge should join its left.
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
-- All three are converted on every build (into `src/gen/`, not in git).
+- `art/ship.png`: Sparrow One facing right, 32x16, an indexed PNG of 16 colours (0 see-through).
+  The build makes the left-facing copy. Width must be a multiple of 16 (one attached sprite pair
+  per 16 pixels). Its colours 9-11 and 13-15 are also the shots' colours (sprites 4-6 share
+  them), so keep 11 and 15 bright. `../tools/png2sprite.py` turns it into sprite lists.
+- All of them are converted on every build (into `src/gen/`, not in git).
 
 The art now is placeholders made by a script.
 

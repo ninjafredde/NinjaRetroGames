@@ -36,6 +36,7 @@ the radio. Code in `wasteroids/`.
   - `img2amiga.py` (have it): title pictures (32 colours or HAM), and tiles/sprites with a fixed palette.
   - `png2tiles.py` (have it): indexed PNG -> bitplane tiles (line-interleaved) + palette words.
   - `png2bitmap.py` (have it): indexed PNG picture -> interleaved bitmap, optionally looping (`--repeat`).
+  - `png2sprite.py` (have it): indexed PNG -> hardware sprite lists, plain or attached, optionally mirrored.
   - `wav2pcm.py`: WAV to 8-bit signed samples for Paula.
 
 ## How the screen works (the Amiga bits worth learning)
@@ -70,6 +71,11 @@ the radio. Code in `wasteroids/`.
    screen's addresses are worked out once at start. Disk: 102 KB game + 66 KB cleared.
    Note: 6 lowres planes take CPU cycles during the display, so heavy work stays in the blank.
 3. **Ship.** Sparrow One as hardware sprites, joystick, bullets, screen edges.
+   **Done 2026-12-26:** `art/ship.png` 32x16 in 15 colours = two attached pairs (sprites 0-3),
+   mirrored copy for facing left (`png2sprite.py --attached --mirror`); Defender-style flight
+   (left/right turns and thrusts, coasts to a stop, the ship glides to the third of the screen
+   behind it); 3 shots on sprites 4-6 (they share ship colours 9-11 / 13-15). BPLCON2 $24:
+   sprites in front. Next: collisions with the terrain (step 4).
 4. **Enemies.** Blitter bobs in waves read from a text file (like `things.txt`), collisions, explosions.
 5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
