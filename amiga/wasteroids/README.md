@@ -4,11 +4,14 @@ The C64 shooter [A Pain in the Asteroids](../../c64/pain-in-the-asteroids/), mad
 Amiga 500: horizontal, with parallax. 68000 assembly (vasm). It boots from its own floppy and
 takes the machine over. The plan and the steps are in [../PLAN.md](../PLAN.md).
 
-## Now: step 3, Sparrow One
+## Now: step 4, rocks
 Sparrow One flies over a two-layer parallax asteroid belt: 16x16 tiles in front, a painted
 picture behind at a quarter of the speed (dual playfield), the copper sky behind both.
 The ship is made of hardware sprites (two attached pairs: 32x16 in 15 colours), the shots
-are three more sprites. No collisions yet: it flies through rock (step 4).
+are three more sprites. Rocks drift through the belt, drawn by the blitter into a double
+buffered screen: shoot a big one and it splits in two small ones, shoot a small one and it
+explodes. There are always 3 big rocks about. No collisions with the ship yet: it flies
+through rock and rocks (next).
 
 Joystick in port 2:
 - left / right: turn that way and thrust; with nothing held it coasts to a stop. Facing right
@@ -20,6 +23,8 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
 
 - `build.bat` converts the art, builds `build/wasteroids.adf` and starts it in WinUAE
 - `build.bat norun` builds only
+- `set DEFS=-DTEST_ROCKS` then `build.bat`: a test build with the rocks held still on the ship's
+  line of fire (set `DEFS=` to go back)
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM
@@ -38,6 +43,10 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   The build makes the left-facing copy. Width must be a multiple of 16 (one attached sprite pair
   per 16 pixels). Its colours 9-11 and 13-15 are also the shots' colours (sprites 4-6 share
   them), so keep 11 and 15 bright. `../tools/png2sprite.py` turns it into sprite lists.
+- `art/rock_big.png` (32x32), `art/rock_small.png` (16x16), `art/boom.png` (4 frames of 16x16
+  side by side): the rocks and the explosion, indexed PNGs in the **tiles' palette** (they are
+  drawn into the same playfield), colour 0 see-through. `../tools/png2bob.py` turns them into
+  bobs (picture + mask).
 - All of them are converted on every build (into `src/gen/`, not in git).
 
 The art now is placeholders made by a script.
@@ -52,8 +61,8 @@ The art now is placeholders made by a script.
 | 880-881 | an empty AmigaDOS volume called WASTEROIDS (root block + bitmap) |
 
 The game's last long (`dc.l BSS_SIZE`) says how much cleared memory it wants straight after
-itself (the 66 KB screen); the bootblock allocates it with the game, so the disk doesn't carry
-zeros.
+itself (150 KB: two screens and the backgrounds saved under the rocks); the bootblock allocates
+it with the game, so the disk doesn't carry zeros.
 
 The game must be position independent (it runs wherever the memory happens to be):
 every address is taken relative to the program counter, `lea label(pc),a0`.

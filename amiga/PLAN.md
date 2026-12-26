@@ -75,8 +75,17 @@ the radio. Code in `wasteroids/`.
    mirrored copy for facing left (`png2sprite.py --attached --mirror`); Defender-style flight
    (left/right turns and thrusts, coasts to a stop, the ship glides to the third of the screen
    behind it); 3 shots on sprites 4-6 (they share ship colours 9-11 / 13-15). BPLCON2 $24:
-   sprites in front. Next: collisions with the terrain (step 4).
+   sprites in front.
 4. **Enemies.** Blitter bobs in waves read from a text file (like `things.txt`), collisions, explosions.
+   **4a+4b done 2026-12-26:** rocks as blitter bobs (`png2bob.py`: picture + mask, a spare word
+   for the shift) cookie-cut (minterm $CA) into the front playfield, one blit for all 3 planes
+   (interleaved); background saved (A->D) and pasted back newest first. Double buffered: two
+   front screens, each with its own scroll ring, view and list of saved backgrounds; the copper
+   shows last frame's. 3 big rocks drift and bounce, new ones come in ahead of the ship;
+   a shot splits a big one into 2 small ones (along the shot, up and down), a small one explodes
+   (4 frames). 49.9 fps in WinUAE. `set DEFS=-DTEST_ROCKS` builds with still rocks on the line of
+   fire. Disk: 109 KB game + 150 KB cleared.
+   Next: 4c ship collisions (terrain from the map, rocks), 4d waves + a counter.
 5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's

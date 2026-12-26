@@ -22,7 +22,7 @@ mothership *Dilettante* and its crew.
 | [Derelict](c64/derelict/) | Commodore 64 | 6502, KickAssembler | First-person dungeon crawl |
 | [Mushroom for Improvement](c64/mushroom/) | Commodore 64 | 6502, KickAssembler | Flick-screen platformer: clear the fungus room by room |
 | [Out of Coffee](gameboy/out-of-coffee/) | Game Boy (DMG) | SM83, RGBDS | Adventure game |
-| [Wasteroids](amiga/wasteroids/) | Amiga 500 | 68000, vasm | A Pain in the Asteroids again, horizontal and with parallax. Early days: it boots |
+| [Wasteroids](amiga/wasteroids/) | Amiga 500 | 68000, vasm | A Pain in the Asteroids again, horizontal and with parallax. In progress: scrolling, ship, rocks to shoot |
 
 Tested on: the C64 games run in VICE and on TheC64 Mini. They have not yet been
 tested on an original breadbox C64. Out of Coffee runs in SameBoy.
@@ -41,7 +41,8 @@ gameboy/
   <game>/
 amiga/
   tools/        img2amiga.py: pictures to IFF ILBM (32-colour ramps, clustered, or HAM6);
-                mkadf.py: bootable floppy images; toolchain (not in git)
+                mkadf.py: bootable floppy images; png2tiles/png2bitmap/png2sprite/png2bob.py:
+                indexed PNGs to tiles, bitplanes, sprites, bobs; toolchain (not in git)
   wasteroids/   src/, build.bat, a500.uae (the WinUAE machine), README.md
   PLAN.md       the Amiga game's plan and steps
 ```

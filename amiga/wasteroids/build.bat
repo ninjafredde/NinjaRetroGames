@@ -6,6 +6,7 @@ rem WinUAE runs as an Amiga 500 (a500.uae). With no Kickstart it uses WinUAE's b
 rem AROS ROM, plus 2 MB fast RAM: AROS hangs booting a floppy without it (the game itself
 rem only uses chip RAM). Set KICKSTART to a real ROM file to run a strict A500 instead:
 rem   set KICKSTART=C:\roms\kick13.rom
+rem Test builds: set DEFS=-DTEST_ROCKS (rocks on the ship's line of fire) before build.bat
 setlocal
 cd /d "%~dp0"
 set T=..\tools
@@ -17,9 +18,12 @@ python "%T%\png2tiles.py" art\tiles.png -o src\gen\tiles --planes 3 || exit /b 1
 python tools\map2bin.py art\map.txt -o src\gen\map || exit /b 1
 python "%T%\png2bitmap.py" art\back.png -o src\gen\back --sym BACK --planes 3 --repeat 352 || exit /b 1
 python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --mirror || exit /b 1
+python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1
+python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --frame 16 || exit /b 1
+python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || exit /b 1
 
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
-"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc -o build\game.bin src\main.s || exit /b 1
+"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1
 python "%T%\mkadf.py" build\boot.bin build\game.bin -o build\wasteroids.adf || exit /b 1
 
 if /i "%1"=="norun" exit /b 0

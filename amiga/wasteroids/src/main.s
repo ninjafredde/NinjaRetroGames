@@ -1,7 +1,7 @@
-; main.s: Wasteroids for the Amiga 500. Step 3: Sparrow One as hardware sprites.
+; main.s: Wasteroids for the Amiga 500. Step 4: rocks (blitter bobs), shooting them.
 ;
 ; The bootblock (boot.s) loaded this file into chip memory and jumped to its first byte,
-; with BSS_SIZE bytes of cleared memory straight after it (the screen lives there).
+; with BSS_SIZE bytes of cleared memory straight after it (the screens live there).
 ; From here on the OS is gone: we drive the custom chips ourselves.
 ;
 ; What it shows: an asteroid belt of 16x16 tiles (art/tiles.png, art/map.txt) scrolling
@@ -11,6 +11,27 @@
 ; In front of it all flies Sparrow One (art/ship.png), made of hardware sprites.
 ; Joystick (port 2): left/right turns the ship that way and thrusts (with nothing held it
 ; coasts to a stop), up/down climbs and dives, fire shoots.
+; Rocks drift through the belt (art/rock_big.png): shoot a big one and it splits into two small
+; ones (art/rock_small.png) that fly off diagonally; shoot a small one and it explodes
+; (art/boom.png). There are always 3 big rocks about.
+;
+; HOW THE ROCKS ARE DRAWN: BLITTER OBJECTS (BOBS)
+; The rocks are drawn into the front playfield's memory by the BLITTER, the chip that copies
+; and combines blocks of memory while the CPU gets on with other things. Each rock has a
+; picture and a MASK (1 where the rock is). The blitter's four channels read the mask (A),
+; the picture (B) and the screen (C), and write the screen (D) with
+;     D = (A and B) or (not A and C)       minterm $CA, the "cookie cut"
+; shifting A and B right by 0-15 pixels on the way, so a rock can sit at any pixel. Before
+; that, the background under the rock is copied away (A -> D), and next time it is pasted
+; back, so the tiles come back when the rock moves on.
+; Because the screen is interleaved, one blit does all 3 planes: each plane line is a row.
+;
+; DOUBLE BUFFERING
+; Drawing a rock where the beam is showing it would flicker. So there are two front screens:
+; one on show while the next frame is drawn into the other, and at the vertical blank they
+; swap. Each screen keeps its own scroll ring (the columns it has drawn) and its own list of
+; backgrounds to paste back. The order of drawing a frame matters: paste the old backgrounds
+; back (newest first), then draw new columns, then save backgrounds and cut the rocks in.
 ;
 ; HOW THE SPRITES WORK
 ; The Amiga has 8 hardware sprites: 16 pixels wide, any height, 3 colours + see-through,
@@ -59,8 +80,24 @@
         include "gen/map.i"             ; MAP_W, the level's width in columns
         include "gen/back.i"            ; BACK_W, BACK_H, BACK_REPEAT: the back picture
         include "gen/ship.i"            ; SHIP_W, SHIP_H, SHIP_SPRITES, SHIP_BYTES
+        include "gen/rock_big.i"        ; BIG_W, BIG_H, BIG_FRAMES, BIG_WORDS, BIG_BYTES
+        include "gen/rock_small.i"      ; SMALL_...
+        include "gen/boom.i"            ; BOOM_...
 
 CUSTOM          = $dff000               ; the custom chips' registers, offsets below
+DMACONR         = $002
+BLTCON0         = $040                  ; the blitter: channels used + minterm (+ A's shift)
+BLTCON1         = $042                  ; B's shift
+BLTAFWM         = $044                  ; masks for A's first and last word of each row
+BLTCPT          = $048                  ; channel pointers
+BLTBPT          = $04c
+BLTAPT          = $050
+BLTDPT          = $054
+BLTSIZE         = $058                  ; rows << 6 | words per row: writing it starts the blit
+BLTCMOD         = $060                  ; modulos: bytes to skip from a row's end to the next
+BLTBMOD         = $062
+BLTAMOD         = $064
+BLTDMOD         = $066
 VPOSR           = $004                  ; + VHPOSR at $006: the beam's position
 JOY1DAT         = $00c                  ; joystick in port 2
 INTENA          = $09a
@@ -92,7 +129,47 @@ BACK_MODULO     = BACK_LINE_W-FETCH
 BACK_SHIFT      = 2                     ; the back moves at 1/4 of the front's speed (>> 2)
 
 SCREEN_SIZE     = LINE_W*LINES          ; 67,584 bytes
-BSS_SIZE        = SCREEN_SIZE           ; cleared memory after the program (see the end)
+SCREEN_PAD      = LINE_W                ; a spare line above and below each screen: a rock
+                                        ; half off the edge may touch a word outside
+SCREEN_STRIDE   = SCREEN_PAD+SCREEN_SIZE+SCREEN_PAD
+MAX_BOBS        = 12                    ; rocks and explosions on a screen at once
+SAVE_MAX        = BIG_WORDS*2*BIG_H*PLANES ; the background under the biggest bob
+SAVES_SIZE      = MAX_BOBS*SAVE_MAX
+BSS_SIZE        = 2*SCREEN_STRIDE+2*SAVES_SIZE ; cleared memory after the program (see the end)
+
+; A screen's bookkeeping (two of them, at scrs)
+SCR_BASE        = 0                     ; .l its memory
+SCR_COL         = 4                     ; .l the ring's first world column
+SCR_VIEW        = 8                     ; .l the view it was last drawn at (1/8 pixels)
+SCR_SAVES       = 12                    ; .l where its saved backgrounds go
+SCR_COUNT       = 16                    ; .w bobs drawn, to paste back
+SCR_LIST        = 18                    ; per bob: screen address .l, saved at .l, BLTSIZE .w, modulo .w
+SCR_ENTRY       = 12
+SCR_SIZE        = SCR_LIST+MAX_BOBS*SCR_ENTRY
+
+; A rock (also a small rock, or an explosion)
+ROCK_TYPE       = 0                     ; .w 0 = free, BIG, SMALL, BOOM
+ROCK_X          = 2                     ; .l x in the level, 1/8 pixels, 0 to LEVEL_W*8
+ROCK_Y          = 6                     ; .w y on the display, 1/8 pixels
+ROCK_VX         = 8                     ; .w speed, 1/8 pixels per frame
+ROCK_VY         = 10                    ; .w
+ROCK_T          = 12                    ; .w an explosion's age in frames
+ROCK_SIZE       = 14
+MAX_ROCKS       = MAX_BOBS
+BIG             = 1
+SMALL           = 2
+BOOM            = 3
+BIG_ROCKS       = 3                     ; big rocks about at once
+ROCK_TOP        = 8                     ; big rocks bounce between this and as far from the bottom
+SPLIT_VX        = 16                    ; the halves fly off at 2 pixels a frame along the shot...
+        ifd     TEST_ROCKS
+SPLIT_VY        = 1                     ; test build: the halves stay on the line of fire
+        else
+SPLIT_VY        = 12                    ; ...and 1.5 up or down
+        endif
+BOOM_TICKS      = 4                     ; frames per explosion frame
+BIG_FAR         = 160                   ; a big rock this far off the display is let go
+LEVEL_W         = MAP_W*16              ; the level's width in pixels: it loops
 
 SPEED_MAX       = 6*8                   ; speeds are in 1/8 pixel per frame: 6 pixels
 START_X         = $10000                ; far from 0, so the view can go left as well
@@ -112,6 +189,13 @@ SHOT_GAP        = 6                     ; frames between shots while fire is hel
 SHOT_H          = 2                     ; lines
 SHOT_SIZE       = 6                     ; a shot: direction (0 = free), x, y
 SHOT_SPRITE     = (2+SHOT_H*2+2)*2      ; bytes of a shot's sprite list
+
+; Wait for the blitter to finish its blit (DMACONR bit 14, BBUSY, is bit 6 of the high byte).
+WAITBLIT macro
+        tst.b   DMACONR(a6)             ; early Agnus chips can get the first test wrong
+.wb\@:  btst    #6,DMACONR(a6)
+        bne.s   .wb\@
+        endm
 
         section game,code
 start:
@@ -133,43 +217,69 @@ start:
         lea     back_at(pc),a1
         move.l  d0,(a1)
         move.l  a0,d0
-        add.l   #screen-start,d0
-        lea     screen_at(pc),a1
-        move.l  d0,(a1)
+        add.l   #bss_start-start,d0           ; the cleared memory: 2 screens, then 2 save areas
+        lea     scrs(pc),a5
+        move.l  d0,d1
+        add.l   #SCREEN_PAD,d1
+        move.l  d1,SCR_BASE(a5)
+        add.l   #SCREEN_STRIDE,d1
+        move.l  d1,SCR_SIZE+SCR_BASE(a5)
+        move.l  d0,d1
+        add.l   #2*SCREEN_STRIDE,d1
+        move.l  d1,SCR_SAVES(a5)
+        add.l   #SAVES_SIZE,d1
+        move.l  d1,SCR_SIZE+SCR_SAVES(a5)
 
         bsr     build_copper
         move.l  #START_X*8,d0           ; the view's position, in 1/8 pixels
         lea     view_x(pc),a0
         move.l  d0,(a0)
-        lsr.l   #3+4,d0                 ; -> its first column
-        lea     view_col(pc),a0
-        move.l  d0,(a0)
-        moveq   #RING-1,d7              ; draw the whole ring: the 21 on show + the next
-.fill:  movem.l d0/d7,-(sp)
-        bsr     draw_column
-        movem.l (sp)+,d0/d7
-        addq.l  #1,d0
-        dbf     d7,.fill
-        bsr     scroll_copper
+        bsr.s   fill_ring               ; both screens: the whole ring at the view
+        lea     SCR_SIZE(a5),a5
+        bsr.s   fill_ring
+        moveq   #BIG_ROCKS-1,d7         ; the first rocks, in sight
+        move.w  #120,d3
+.rocks: bsr     free_rock
+        bsr     spawn_big
+        add.w   #70,d3
+        dbf     d7,.rocks
+        bsr     show_screen
 
         lea     copper(pc),a0
         move.l  a0,COP1LC(a6)
         move.w  d0,COPJMP1(a6)
         bsr     update_sprites
-        move.w  #$83a0,DMACON(a6)       ; SET + DMAEN (master) + BPLEN (bitplanes) + COPEN (copper)
-                                        ; + SPREN (sprites)
+        move.w  #$83e0,DMACON(a6)       ; SET + DMAEN (master) + BPLEN (bitplanes) + COPEN (copper)
+                                        ; + BLTEN (blitter) + SPREN (sprites)
 
 main_loop:
         bsr     wait_vblank
-        bsr     read_joystick           ; the ship's speed and height, the view moves on
-        bsr     move_ship
+        bsr     show_screen             ; last frame's drawing goes on show (the copper list)...
+        bsr     update_sprites          ; ...and the sprites where they were when it was drawn
+        bsr     read_joystick           ; then the next frame: the ship's speed and height,
+        bsr     move_ship               ; the view moves on
         bsr     move_shots
-        bsr     scroll_copper           ; the copper list first, while the beam is below the picture
-        bsr     update_sprites
-        bsr     catch_up                ; then draw any column that came into the ring
+        bsr     move_rocks
+        bsr     hit_rocks
+        bsr     spawn_rocks
+        bsr     render                  ; and drawn into the screen not on show
         lea     frame(pc),a0
         addq.w  #1,(a0)
         bra.s   main_loop
+
+; A screen's whole ring of columns at the view (a5 = the screen).
+fill_ring:
+        move.l  view_x(pc),d0
+        move.l  d0,SCR_VIEW(a5)
+        lsr.l   #3+4,d0                 ; -> its first column
+        move.l  d0,SCR_COL(a5)
+        moveq   #RING-1,d7              ; the 21 on show + the next
+.fill:  movem.l d0/d7,-(sp)
+        bsr     draw_column
+        movem.l (sp)+,d0/d7
+        addq.l  #1,d0
+        dbf     d7,.fill
+        rts
 
 ; ---------------------------------------------------------------------------
 ; Wait until the beam reaches VBLANK_LINE (once per frame, 50 times a second).
@@ -419,8 +529,8 @@ point_sprite:
 ;   delay  = 15 - x mod 16   the picture moves right by the delay: more x, less delay
 ; The pointers sit in the copper list in plane order: BPL1 (front 0), BPL2 (back 0),
 ; BPL3 (front 1), ... so each playfield's are 16 bytes apart.
-scroll_copper:
-        move.l  view_x(pc),d0
+scroll_copper:                          ; a5 = the screen to show
+        move.l  SCR_VIEW(a5),d0
         lsr.l   #3,d0                   ; 1/8 pixels -> pixels
         bsr.s   .delay
         move.w  d2,d5                   ; front delay: BPLCON1 bits 0-3
@@ -428,13 +538,13 @@ scroll_copper:
         divu    #RING,d0                ; remainder in the high word
         swap    d0
         add.w   d0,d0                   ; 2 bytes a column
-        move.l  screen_at(pc),a1
+        move.l  SCR_BASE(a5),a1
         adda.w  d0,a1
         lea     cop_planes+2(pc),a0     ; BPL1PT
         move.l  #PLANE_W,d3
         bsr.s   .pointers
 
-        move.l  view_x(pc),d0
+        move.l  SCR_VIEW(a5),d0
         lsr.l   #3+BACK_SHIFT,d0        ; the back's position in pixels
         bsr.s   .delay
         lsl.w   #4,d2                   ; back delay: BPLCON1 bits 4-7
@@ -472,13 +582,13 @@ scroll_copper:
         rts
 
 ; ---------------------------------------------------------------------------
-; The ring holds world columns view_col .. view_col+21. When the view's column changes,
+; A screen's ring holds world columns SCR_COL .. SCR_COL+21. When its view's column changes,
 ; draw the column that has come into the ring: going right the new one at the far end
-; (+21, still out of sight), going left the new first one (drawn ahead of the beam).
+; (+21, out of sight), going left the new first one. a5 = the screen.
 catch_up:
-        move.l  view_x(pc),d0
+        move.l  SCR_VIEW(a5),d0
         lsr.l   #3+4,d0                 ; the view's column now
-        move.l  view_col(pc),d1
+        move.l  SCR_COL(a5),d1
         cmp.l   d1,d0
         beq.s   .done
         bgt.s   .right
@@ -488,20 +598,19 @@ catch_up:
 .right: addq.l  #1,d1
         move.l  d1,d0
         add.l   #RING-1,d0
-.draw:  lea     view_col(pc),a0
-        move.l  d1,(a0)
+.draw:  move.l  d1,SCR_COL(a5)
         bsr.s   draw_column
         bra.s   catch_up                ; until the ring is up to date
 .done:  rts
 
 ; ---------------------------------------------------------------------------
-; Draw world column d0 (16 tiles) into both copies of its ring column.
+; Draw world column d0 (16 tiles) into both copies of its ring column, on screen a5.
 draw_column:
         move.l  d0,d1
         divu    #RING,d1
         swap    d1                      ; ring column
         add.w   d1,d1
-        move.l  screen_at(pc),a1
+        move.l  SCR_BASE(a5),a1
         adda.w  d1,a1                   ; the column's top line, plane 0, first copy
         divu    #MAP_W,d0
         swap    d0                      ; the level loops: map column = column mod MAP_W
@@ -529,6 +638,425 @@ draw_column:
         dbf     d6,.line
         lea     LINE_W*TILE(a1),a1      ; the next row of tiles
         dbf     d7,.row
+        rts
+
+; ---------------------------------------------------------------------------
+; The screen drawn last frame goes on show; the next frame is drawn into the other.
+show_screen:
+        lea     scrs(pc),a5
+        move.w  drawn(pc),d0
+        beq.s   .first
+        lea     SCR_SIZE(a5),a5
+.first: bra     scroll_copper
+
+render:
+        lea     scrs(pc),a5
+        move.w  drawn(pc),d0
+        bne.s   .first                  ; screen 1 was drawn last: draw into 0
+        lea     SCR_SIZE(a5),a5
+.first: bsr     restore_bobs            ; the backgrounds back, as they were before the rocks
+        move.l  view_x(pc),SCR_VIEW(a5)
+        bsr     catch_up                ; new columns
+        bsr     draw_rocks              ; and the rocks on top
+        WAITBLIT                        ; done before it goes on show
+        lea     drawn(pc),a0
+        eori.w  #1,(a0)
+        rts
+
+; ---------------------------------------------------------------------------
+; Paste back the backgrounds saved under this screen's rocks, newest first (where two rocks
+; overlap, the later one saved a piece of the earlier: undone in the opposite order).
+restore_bobs:                           ; a5 = the screen
+        move.w  SCR_COUNT(a5),d7
+        beq.s   .done
+        lea     SCR_LIST(a5),a2
+        move.w  d7,d0
+        mulu    #SCR_ENTRY,d0
+        adda.l  d0,a2                   ; past the newest
+        subq.w  #1,d7
+        WAITBLIT
+        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy (BLTCON1 0)
+        move.l  #-1,BLTAFWM(a6)         ; all of every word
+        move.w  #0,BLTAMOD(a6)          ; the saved copy is packed
+.bob:   lea     -SCR_ENTRY(a2),a2
+        WAITBLIT
+        move.l  4(a2),BLTAPT(a6)        ; from the saved copy
+        move.l  (a2),BLTDPT(a6)         ; to where it came from
+        move.w  10(a2),BLTDMOD(a6)
+        move.w  8(a2),BLTSIZE(a6)       ; go
+        dbf     d7,.bob
+        clr.w   SCR_COUNT(a5)
+        WAITBLIT                        ; done before the CPU draws columns here
+.done:  rts
+
+; Cut a bob into screen a5, saving the background under it first.
+;   a0 = the frame (picture, then mask, png2bob.py), d4 = bytes of picture (= of mask)
+;   d0 = x on the display relative to the view (may be off the edge a little), d1 = y
+;   d2 = words per plane line (with the spare), d3 = lines
+draw_bob:
+        movem.l d0-d7/a0-a4,-(sp)
+        cmp.w   #MAX_BOBS,SCR_COUNT(a5)
+        bhs     .full
+        move.l  SCR_VIEW(a5),d5         ; where x is in memory: the screen's first word on show
+        lsr.l   #3,d5                   ; holds world pixels from (view & ~15), so the bob is
+        moveq   #15,d6                  ; x + (view & 15) pixels into it
+        and.w   d5,d6
+        add.w   d6,d0
+        lsr.l   #4,d5
+        divu    #RING,d5
+        swap    d5                      ; the first ring column on show
+        move.w  d0,d6
+        asr.w   #4,d6                   ; whole words in (negative off the left edge)
+        add.w   d5,d6
+        add.w   d6,d6
+        move.l  SCR_BASE(a5),a1
+        adda.w  d6,a1
+        mulu    #LINE_W,d1
+        adda.l  d1,a1                   ; the top left word under the bob
+        and.w   #15,d0
+        ror.w   #4,d0                   ; the shift, in bits 12-15
+        move.w  d3,d5
+        mulu    #PLANES,d5              ; every plane line is a row
+        lsl.w   #6,d5
+        or.w    d2,d5                   ; BLTSIZE
+        move.w  #PLANE_W,d6
+        sub.w   d2,d6
+        sub.w   d2,d6                   ; modulo: a row's end to the next plane line
+
+        move.w  SCR_COUNT(a5),d7        ; its entry in the list, and where to save
+        lea     SCR_LIST(a5),a2
+        mulu    #SCR_ENTRY,d7
+        adda.w  d7,a2
+        move.l  SCR_SAVES(a5),a3
+        tst.w   SCR_COUNT(a5)
+        beq.s   .first
+        move.l  4-SCR_ENTRY(a2),a3      ; after the previous saved copy:
+        move.w  8-SCR_ENTRY(a2),d7      ; its rows x words x 2 bytes
+        move.w  d7,d1
+        lsr.w   #6,d1
+        and.w   #63,d7
+        mulu    d1,d7
+        add.l   d7,d7
+        adda.l  d7,a3
+.first: move.l  a1,(a2)
+        move.l  a3,4(a2)
+        move.w  d5,8(a2)
+        move.w  d6,10(a2)
+        addq.w  #1,SCR_COUNT(a5)
+
+        WAITBLIT                        ; save: A (the screen) -> D (the saved copy)
+        move.l  #$09f00000,BLTCON0(a6)
+        move.l  #-1,BLTAFWM(a6)
+        move.l  a1,BLTAPT(a6)
+        move.l  a3,BLTDPT(a6)
+        move.w  d6,BLTAMOD(a6)
+        move.w  #0,BLTDMOD(a6)
+        move.w  d5,BLTSIZE(a6)
+
+        WAITBLIT                        ; cut: D = (A and B) or (not A and C)
+        move.w  d0,d7
+        or.w    #$0fca,d7               ; channels A B C D + minterm $CA, A shifted
+        move.w  d7,BLTCON0(a6)
+        move.w  d0,BLTCON1(a6)          ; B shifted the same
+        lea     (a0,d4.l),a4
+        move.l  a4,BLTAPT(a6)           ; A: the mask
+        move.l  a0,BLTBPT(a6)           ; B: the picture
+        move.l  a1,BLTCPT(a6)           ; C: the screen
+        move.l  a1,BLTDPT(a6)           ; D: the screen
+        move.w  #0,BLTAMOD(a6)
+        move.w  #0,BLTBMOD(a6)
+        move.w  d6,BLTCMOD(a6)
+        move.w  d6,BLTDMOD(a6)
+        move.w  d5,BLTSIZE(a6)          ; go: the CPU carries on while it runs
+.full:  movem.l (sp)+,d0-d7/a0-a4
+        rts
+
+; ---------------------------------------------------------------------------
+; Every rock, explosion and all, as a bob on screen a5, if it's near the display.
+draw_rocks:
+        lea     rocks(pc),a3
+        moveq   #MAX_ROCKS-1,d7
+.rock:  move.w  (a3),d6
+        beq.s   .next
+        move.l  a3,a0
+        bsr     rock_dx
+        cmp.w   #-BIG_W-16,d0
+        blt.s   .next
+        cmp.w   #VIS_W+16,d0
+        bgt.s   .next
+        move.w  ROCK_Y(a3),d1
+        asr.w   #3,d1
+        bmi.s   .next                   ; flying off the top or bottom: gone from view
+        cmp.w   #BIG,d6
+        bne.s   .small
+        lea     rock_big(pc),a0
+        moveq   #BIG_WORDS,d2
+        moveq   #BIG_H,d3
+        move.l  #BIG_BYTES/2,d4
+        bra.s   .draw
+.small: cmp.w   #SMALL,d6
+        bne.s   .boom
+        lea     rock_small(pc),a0
+        moveq   #SMALL_WORDS,d2
+        moveq   #SMALL_H,d3
+        move.l  #SMALL_BYTES/2,d4
+        bra.s   .draw
+.boom:  lea     boom(pc),a0
+        move.w  ROCK_T(a3),d2
+        lsr.w   #2,d2                   ; / BOOM_TICKS: the frame
+        mulu    #BOOM_BYTES,d2
+        adda.l  d2,a0
+        moveq   #BOOM_WORDS,d2
+        moveq   #BOOM_H,d3
+        move.l  #BOOM_BYTES/2,d4
+.draw:  move.w  #LINES,d5
+        sub.w   d3,d5
+        cmp.w   d5,d1
+        bgt.s   .next                   ; past the bottom
+        bsr     draw_bob
+.next:  lea     ROCK_SIZE(a3),a3
+        dbf     d7,.rock
+        rts
+
+; d0 = rock a0's x on the display: its place in the level less the view's, the short way
+; round the loop.
+rock_dx:
+        move.l  view_x(pc),d1
+        lsr.l   #3,d1
+        divu    #LEVEL_W,d1
+        swap    d1                      ; the view's place in the level
+        move.l  ROCK_X(a0),d0
+        lsr.l   #3,d0
+        sub.w   d1,d0
+        cmp.w   #LEVEL_W/2,d0
+        blt.s   .not_far
+        sub.w   #LEVEL_W,d0
+.not_far:
+        cmp.w   #-LEVEL_W/2,d0
+        bge.s   .done
+        add.w   #LEVEL_W,d0
+.done:  rts
+
+; ---------------------------------------------------------------------------
+; Rocks drift, round the level's loop. Big ones bounce between top and bottom; small ones fly
+; on until they're off the display; explosions play their frames and go.
+move_rocks:
+        lea     rocks(pc),a0
+        moveq   #MAX_ROCKS-1,d7
+.rock:  move.w  (a0),d6
+        beq     .next
+        cmp.w   #BOOM,d6
+        bne.s   .fly
+        addq.w  #1,ROCK_T(a0)
+        cmp.w   #BOOM_FRAMES*BOOM_TICKS,ROCK_T(a0)
+        blo     .next
+        bra     .free
+.fly:   move.w  ROCK_VX(a0),d0
+        ext.l   d0
+        add.l   ROCK_X(a0),d0
+        bpl.s   .x_low
+        add.l   #LEVEL_W*8,d0
+.x_low: cmp.l   #LEVEL_W*8,d0
+        blt.s   .x_ok
+        sub.l   #LEVEL_W*8,d0
+.x_ok:  move.l  d0,ROCK_X(a0)
+        move.w  ROCK_Y(a0),d0
+        add.w   ROCK_VY(a0),d0
+        cmp.w   #BIG,d6
+        bne.s   .small
+        cmp.w   #ROCK_TOP*8,d0
+        bge.s   .not_top
+        neg.w   ROCK_VY(a0)
+        move.w  #ROCK_TOP*8,d0
+.not_top:
+        cmp.w   #(LINES-BIG_H-ROCK_TOP)*8,d0
+        ble.s   .store
+        neg.w   ROCK_VY(a0)
+        move.w  #(LINES-BIG_H-ROCK_TOP)*8,d0
+.store: move.w  d0,ROCK_Y(a0)
+        bsr     rock_dx                 ; left far behind: let it go, a new one comes ahead
+        cmp.w   #-BIG_FAR,d0
+        blt.s   .free
+        cmp.w   #VIS_W+BIG_FAR,d0
+        bgt.s   .free
+        bra.s   .next
+.small: move.w  d0,ROCK_Y(a0)
+        cmp.w   #-SMALL_H*8,d0
+        blt.s   .free
+        cmp.w   #LINES*8,d0
+        bgt.s   .free
+        bsr     rock_dx
+        cmp.w   #-64,d0
+        blt.s   .free
+        cmp.w   #VIS_W+64,d0
+        ble.s   .next
+.free:  clr.w   (a0)
+.next:  lea     ROCK_SIZE(a0),a0
+        dbf     d7,.rock
+        rts
+
+; A shot that meets a rock is spent. A big rock splits in two small ones that fly off along the
+; shot, one up and one down; a small one explodes.
+hit_rocks:
+        lea     shots(pc),a2
+        moveq   #SHOTS-1,d7
+.shot:  move.w  (a2),d5                 ; its direction, 0 = free
+        beq     .next_shot
+        lea     rocks(pc),a3
+        moveq   #MAX_ROCKS-1,d6
+.rock:  move.w  (a3),d4
+        beq     .next_rock
+        cmp.w   #BOOM,d4
+        beq     .next_rock
+        move.l  a3,a0
+        bsr     rock_dx                 ; d0 = the rock's x on the display
+        moveq   #BIG_W,d3
+        cmp.w   #BIG,d4
+        beq.s   .size
+        moveq   #SMALL_W,d3
+.size:  move.w  2(a2),d1                ; across: the shot's core (x+2 to x+14)...
+        addq.w  #2,d1
+        move.w  d0,d2
+        add.w   d3,d2
+        subq.w  #2,d2                   ; ...against the rock less a 2-pixel edge
+        cmp.w   d2,d1
+        bge     .next_rock
+        add.w   #12,d1
+        addq.w  #2,d0
+        cmp.w   d1,d0
+        bge     .next_rock
+        move.w  ROCK_Y(a3),d0           ; and down
+        asr.w   #3,d0
+        move.w  4(a2),d1
+        move.w  d0,d2
+        add.w   d3,d2
+        subq.w  #2,d2
+        cmp.w   d2,d1
+        bge     .next_rock
+        addq.w  #SHOT_H,d1
+        addq.w  #2,d0
+        cmp.w   d1,d0
+        bge     .next_rock
+
+        clr.w   (a2)                    ; a hit: the shot is spent
+        cmp.w   #BIG,d4
+        beq.s   .split
+        move.w  #BOOM,(a3)              ; a small rock explodes
+        clr.w   ROCK_T(a3)
+        bra.s   .next_shot
+.split: move.w  #SMALL,(a3)             ; a big one: this half flies up...
+        moveq   #SPLIT_VX,d0
+        tst.w   d5
+        bpl.s   .along
+        neg.w   d0
+.along: add.w   d0,ROCK_VX(a3)
+        move.w  #-SPLIT_VY,ROCK_VY(a3)
+        add.l   #8*8,ROCK_X(a3)         ; (the small one sits in the big one's middle)
+        add.w   #8*8,ROCK_Y(a3)
+        bsr     free_rock               ; ...and the other half down, if there's room
+        beq.s   .next_shot
+        move.l  (a3),(a0)
+        move.l  4(a3),4(a0)
+        move.l  8(a3),8(a0)
+        move.w  12(a3),12(a0)
+        move.w  #SPLIT_VY,ROCK_VY(a0)
+        bra.s   .next_shot
+.next_rock:
+        lea     ROCK_SIZE(a3),a3
+        dbf     d6,.rock
+.next_shot:
+        addq.l  #SHOT_SIZE,a2
+        dbf     d7,.shot
+        rts
+
+; a0 = a free rock, and Z clear; Z set if there's none.
+free_rock:
+        lea     rocks(pc),a0
+        moveq   #MAX_ROCKS-1,d0
+.find:  tst.w   (a0)
+        beq.s   .found
+        lea     ROCK_SIZE(a0),a0
+        dbf     d0,.find
+        moveq   #0,d0
+        rts
+.found: moveq   #1,d0
+        rts
+
+; Keep BIG_ROCKS big rocks about: a new one comes in just off the display, ahead of the ship.
+spawn_rocks:
+        lea     rocks(pc),a0
+        moveq   #0,d1
+        moveq   #MAX_ROCKS-1,d0
+.count: cmp.w   #BIG,(a0)
+        bne.s   .not_big
+        addq.w  #1,d1
+.not_big:
+        lea     ROCK_SIZE(a0),a0
+        dbf     d0,.count
+        cmp.w   #BIG_ROCKS,d1
+        bhs.s   .done
+        bsr.s   free_rock
+        beq.s   .done
+        bsr     random
+        and.w   #127,d0
+        move.w  facing(pc),d1
+        bne.s   .left
+        move.w  #VIS_W+16,d3            ; facing right: off the right edge
+        add.w   d0,d3
+        bra.s   spawn_big
+.left:  move.w  #-BIG_W-16,d3           ; facing left: off the left edge
+        sub.w   d0,d3
+        bra.s   spawn_big
+.done:  rts
+
+; A big rock in slot a0, at x d3 on the display, somewhere up or down, drifting a little.
+spawn_big:
+        move.w  #BIG,(a0)
+        clr.w   ROCK_T(a0)
+        move.l  view_x(pc),d1
+        lsr.l   #3,d1
+        divu    #LEVEL_W,d1
+        swap    d1                      ; the view's place in the level
+        add.w   d3,d1
+        ext.l   d1
+        bpl.s   .x_low
+        add.l   #LEVEL_W,d1
+.x_low: cmp.l   #LEVEL_W,d1
+        blt.s   .x_ok
+        sub.l   #LEVEL_W,d1
+.x_ok:  lsl.l   #3,d1
+        move.l  d1,ROCK_X(a0)
+        bsr     random
+        mulu    #LINES-BIG_H-2*ROCK_TOP,d0
+        swap    d0                      ; 0 to the range
+        add.w   #ROCK_TOP,d0
+        lsl.w   #3,d0
+        move.w  d0,ROCK_Y(a0)
+        ifd     TEST_ROCKS              ; test build: rocks on the ship's line of fire, still
+        move.w  #110*8,ROCK_Y(a0)
+        endif
+        bsr     random
+        and.w   #15,d0
+        subq.w  #8,d0                   ; -1 to +7/8 pixel a frame across
+        move.w  d0,ROCK_VX(a0)
+        bsr     random
+        and.w   #7,d0
+        subq.w  #4,d0                   ; and up or down
+        bne.s   .vy
+        moveq   #3,d0
+.vy:    move.w  d0,ROCK_VY(a0)
+        ifd     TEST_ROCKS
+        clr.w   ROCK_VY(a0)
+        endif
+        rts
+
+; d0.w = the next number from a simple generator (seed * 25173 + 13849, 16 bits).
+random:
+        move.w  seed(pc),d0
+        mulu    #25173,d0
+        add.w   #13849,d0
+        lea     seed(pc),a1
+        move.w  d0,(a1)
         rts
 
 ; ---------------------------------------------------------------------------
@@ -584,9 +1112,11 @@ build_copper:
 
 ; ---------------------------------------------------------------------------
 back_at:        dc.l    0               ; the back picture's address
-screen_at:      dc.l    0               ; the front screen's address
 view_x:         dc.l    0               ; the view's left edge, in 1/8 pixels
-view_col:       dc.l    0               ; the ring's first world column
+drawn:          dc.w    0               ; the screen drawn last frame (0 or 1): on show next
+seed:           dc.w    $1234
+scrs:           dcb.b   2*SCR_SIZE,0    ; the two screens' bookkeeping
+rocks:          dcb.b   MAX_ROCKS*ROCK_SIZE,0
 speed:          dc.w    0               ; 1/8 pixels per frame, + = right
 frame:          dc.w    0               ; counts frames
 facing:         dc.w    0               ; 0 = right, 1 = left
@@ -619,6 +1149,11 @@ shot_sprites:                           ; 3 shots: position words, 2 lines, the 
         dc.w    0,0
         endr
 null_sprite:    dc.w    0,0             ; a sprite that ends before it begins
+
+; Bobs (the blitter reads these, so they too live in chip memory).
+rock_big:       incbin  "gen/rock_big.bin"   ; png2bob.py: art/rock_big.png
+rock_small:     incbin  "gen/rock_small.bin" ; art/rock_small.png
+boom:           incbin  "gen/boom.bin"       ; art/boom.png, 4 frames
 
 copper:
         dc.w    $008e,$2c81             ; DIWSTRT: the display window, PAL 320x256
@@ -667,12 +1202,12 @@ cop_lines:
         dc.w    $ffff,$fffe             ; end: wait for a line that never comes
 
 ; The back picture goes last: it is 95 KB, and pc-relative addresses only reach 32 KB, so
-; nothing else should have to reach past it. Its address (and the screen's) is worked out
-; once at the start, into back_at and screen_at.
+; nothing else should have to reach past it. Its address (and the screens') is worked out
+; once at the start, into back_at and scrs.
         even
 back:           incbin  "gen/back.bin"  ; png2bitmap.py: art/back.png, 3 planes interleaved
 
 ; The last long: how much cleared memory this program wants straight after itself.
 ; mkadf.py hands it to the bootblock, which allocates it along with the program.
         dc.l    BSS_SIZE
-screen:                                 ; = the first byte after the program: SCREEN_SIZE bytes
+bss_start:                              ; = the first byte after the program: BSS_SIZE bytes
