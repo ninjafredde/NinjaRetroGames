@@ -1,0 +1,27 @@
+@echo off
+rem build.bat        assemble Wasteroids, make build\wasteroids.adf and start it in WinUAE
+rem build.bat norun  only build
+rem
+rem WinUAE runs as an Amiga 500 (a500.uae). With no Kickstart it uses WinUAE's built-in
+rem AROS ROM, plus 2 MB fast RAM: AROS hangs booting a floppy without it (the game itself
+rem only uses chip RAM). Set KICKSTART to a real ROM file to run a strict A500 instead:
+rem   set KICKSTART=C:\roms\kick13.rom
+setlocal
+cd /d "%~dp0"
+set T=..\tools
+if not exist build mkdir build
+if not exist src\gen mkdir src\gen
+
+rem art -> data the game includes (src\gen, not in git)
+python "%T%\png2tiles.py" art\tiles.png -o src\gen\tiles --planes 3 || exit /b 1
+python tools\map2bin.py art\map.txt -o src\gen\map || exit /b 1
+python "%T%\png2bitmap.py" art\back.png -o src\gen\back --sym BACK --planes 3 --repeat 352 || exit /b 1
+
+"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
+"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc -o build\game.bin src\main.s || exit /b 1
+python "%T%\mkadf.py" build\boot.bin build\game.bin -o build\wasteroids.adf || exit /b 1
+
+if /i "%1"=="norun" exit /b 0
+set KICK=-s kickstart_rom_file=:AROS
+if defined KICKSTART set KICK=-s "kickstart_rom_file=%KICKSTART%" -s fastmem_size=0
+start "" "%T%\winuae\winuae64.exe" -config="%CD%\a500.uae" %KICK% -s "floppy0=%CD%\build\wasteroids.adf"

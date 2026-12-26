@@ -1,0 +1,110 @@
+# Amiga game plan: Wasteroids
+
+**Wasteroids** (the site's name for A Pain in the Asteroids) made again for the Amiga: the same
+game, horizontal and with parallax. Sparrow One launches from the mothership *Dilettante*,
+clears the rocks (big ones split in two), and docks again, while the captain barks orders over
+the radio. Code in `wasteroids/`.
+
+## Target
+
+- **Amiga 500, OCS, PAL 50 Hz, 512 KB chip RAM** (512 KB slow RAM allowed for data, never needed for graphics).
+- Boots from its own disk (trackloader, no AmigaDOS) and takes over the hardware.
+  Kickstart barely matters: it boots on the free AROS ROM that WinUAE ships with.
+  **Found in step 0:** AROS on a 68000 hangs (grey screen) with *any* floppy inserted unless the
+  machine has some fast RAM, so the AROS setup in `a500.uae` gets 2 MB fast RAM. The game never
+  uses it; with a real Kickstart, build.bat drops it again.
+- One `.adf` floppy image. Joystick in port 2.
+
+## Test machines
+
+| Where | Kickstart | When |
+|---|---|---|
+| WinUAE | built-in AROS | every build, from step 0 |
+| WinUAE | real 1.3 (when the disks / a ROM dump turn up, or Amiga Forever) | before each release |
+| THEA500 Mini | its own built-in Kickstart | `.adf` on a USB stick, from step 0 |
+| Real A500 (broken) | 1.3 ROM | someday: repair it, Gotek or a written floppy |
+| ninjafredde.com play page | the emulator's AROS fallback, if it has one | step 7: check which Amiga core EmulatorJS uses |
+
+## Toolchain (Windows, not in git, like c64/tools)
+
+- `amiga/tools/vasm/`: vasm 2.0f (m68k, Motorola syntax) + vlink 0.18a. The C64 games used plain assembly too, so this matches.
+- `amiga/tools/winuae/`: WinUAE 6.1.0, portable (an empty `winuae.ini` beside the exe keeps its settings there, out of the registry).
+- Python 3 + pillow + numpy, already used by `img2amiga.py`.
+- Our own small tools, written for reading:
+  - `mkadf.py` (have it): builds the 880 KB `.adf`: bootblock with its checksum, the game from block 2,
+    and an empty AmigaDOS volume (root + bitmap at 880-881) so AROS and Workbench accept the disk.
+  - `img2amiga.py` (have it): title pictures (32 colours or HAM), and tiles/sprites with a fixed palette.
+  - `png2tiles.py` (have it): indexed PNG -> bitplane tiles (line-interleaved) + palette words.
+  - `png2bitmap.py` (have it): indexed PNG picture -> interleaved bitmap, optionally looping (`--repeat`).
+  - `wav2pcm.py`: WAV to 8-bit signed samples for Paula.
+
+## How the screen works (the Amiga bits worth learning)
+
+- **Dual playfield**: two 3-bitplane layers, 7 colours + transparent each. Back layer = stars and the
+  Dilettante's hull far away, front layer = the level. Each scrolls at its own speed (BPLCON1 fine
+  scroll + bitplane pointers), and that's the parallax.
+- **Copper**: changes colours on given lines for the space/nebula gradient behind everything, and
+  splits off the HUD at the bottom.
+- **Hardware sprites**: Sparrow One and the bullets (8 sprites, 3 colours each, or 15 in attached pairs).
+- **Blitter**: enemies and rocks as bobs, cut out with a mask and drawn onto the front layer;
+  the background is restored after each frame.
+- **Paula**: 4 channels of 8-bit samples. Music on 2-3, sound effects on the rest.
+
+## Steps (prove each one before the next)
+
+0. **Boot.** `mkadf.py` + a bootblock that loads a tiny program, kills the OS, shows a copper
+   gradient and waits for fire. Runs in WinUAE (AROS) **and** on the A500 Mini from USB.
+   *This proves the whole toolchain.*
+   **Done 2026-12-26 in WinUAE (AROS):** copper sky, 3 bouncing bars, 50 fps, 4 KB.
+   Still to try: fire, the A500 Mini, a real Kickstart 1.3.
+1. **Scroll.** One playfield scrolling sideways at a steady 50 fps, tiles from a PNG + a text map.
+   **Done 2026-12-26:** 3 planes, 16x16 tiles (`art/tiles.png` via `png2tiles.py`), 128-column
+   looping map (`art/map.txt`), a ring of 22 columns held twice, interleaved screen, BPLCON1 +
+   pointers from the copper; joystick speed both ways up to 6 px/frame. Columns drawn by the
+   CPU (~60 lines of time, fine for now; the blitter can take it over). Note: DDFSTRT $30 costs
+   sprite 7's DMA, so step 3 has 7 sprites.
+2. **Parallax.** Dual playfield: back layer at 1/4 speed, copper gradient behind both.
+   **Done 2026-12-26:** 6 planes, DBLPF; front = step 1's tiles (odd planes), back = `art/back.png`
+   640x256 looping picture (even planes, `png2bitmap.py --repeat 352`, never drawn, only pointed at).
+   49.9 fps. The 95 KB picture sits last in the program (pc-relative reach is 32 KB); its and the
+   screen's addresses are worked out once at start. Disk: 102 KB game + 66 KB cleared.
+   Note: 6 lowres planes take CPU cycles during the display, so heavy work stays in the blank.
+3. **Ship.** Sparrow One as hardware sprites, joystick, bullets, screen edges.
+4. **Enemies.** Blitter bobs in waves read from a text file (like `things.txt`), collisions, explosions.
+5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
+6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
+   sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's
+   memos between waves, an end screen.
+7. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
+   on the site if the emulator boots it without a Kickstart.
+
+## Art from NinjaGameStudio (after steps 1-4)
+
+Steps 1-4 use art drawn by hand or by a script, so the game first learns what it really needs
+(sizes, colours per layer, frame counts). Then NinjaGameStudio gets built to that spec.
+
+- **Works today:** the title picture. Platform pictures has an Amiga platform and Amiga games
+  get a `title` slot (`art/title.iff`); the game needs a `ninja.json` + `tools/ninja_sync.py`
+  like A Pain in the Asteroids.
+- **The split:** NinjaGameStudio delivers plain indexed PNGs (+ a small JSON: frame size, count,
+  palette). The game's build turns PNGs into bitplanes / sprite words, so hand-drawn PNGs work
+  the same way.
+- **To build in NinjaGameStudio:**
+  1. A shared game palette: one palette made for a whole set (the front layer + bobs share 7
+     colours, each hardware sprite pair 3), then every sprite drawn with it. `img2amiga.py`'s
+     ramps are most of the palette part.
+  2. Exact pixel sizes (width too: a hardware sprite is 16 px wide), not only a height.
+  3. Frames rendered from a mesh in Blender for things that turn: the ship banking, rocks
+     tumbling (16 frames of one rotation). Consistent frames, like the pre-rendered 3D of
+     Amiga-era games; NGS already makes ship/prop meshes from turnaround sheets.
+  4. Amiga sprite slots on the game page (`ship`, `rock-big`, `rock-small`, `boom` ->
+     `art/sprites/<slot>.png`). Prove it on Sparrow One first.
+
+## Open questions
+
+- Same rules as the C64 game (3 big rocks at a time, splits, launch and dock), or more on screen
+  now that the blitter can draw them?
+- Music: write our own small MOD-style player (readable, matches the C64 games) or use a known
+  public-domain ProTracker replay routine (check its licence)? Where do tunes come from: a tracker,
+  or a NinjaMusicStudio export later?
+- Does the A500 Mini need any filename tags for a bootblock disk? Check in step 0.

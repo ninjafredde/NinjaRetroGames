@@ -22,6 +22,7 @@ mothership *Dilettante* and its crew.
 | [Derelict](c64/derelict/) | Commodore 64 | 6502, KickAssembler | First-person dungeon crawl |
 | [Mushroom for Improvement](c64/mushroom/) | Commodore 64 | 6502, KickAssembler | Flick-screen platformer: clear the fungus room by room |
 | [Out of Coffee](gameboy/out-of-coffee/) | Game Boy (DMG) | SM83, RGBDS | Adventure game |
+| [Wasteroids](amiga/wasteroids/) | Amiga 500 | 68000, vasm | A Pain in the Asteroids again, horizontal and with parallax. Early days: it boots |
 
 Tested on: the C64 games run in VICE and on TheC64 Mini. They have not yet been
 tested on an original breadbox C64. Out of Coffee runs in SameBoy.
@@ -39,7 +40,10 @@ gameboy/
   tools/        toolchain (not in git)
   <game>/
 amiga/
-  tools/        img2amiga.py: pictures to IFF ILBM (32-colour ramps, clustered, or HAM6); no games yet
+  tools/        img2amiga.py: pictures to IFF ILBM (32-colour ramps, clustered, or HAM6);
+                mkadf.py: bootable floppy images; toolchain (not in git)
+  wasteroids/   src/, build.bat, a500.uae (the WinUAE machine), README.md
+  PLAN.md       the Amiga game's plan and steps
 ```
 
 Each game is self-contained apart from the toolchain in its machine's `tools/`
@@ -57,6 +61,11 @@ The toolchains are not in the repo. Download them and unpack them here:
 **Game Boy**: needs Python 3 (and `pyboy` for the headless test scripts)
 - [RGBDS](https://rgbds.gbdev.io/) 1.0.4 to `gameboy/tools/rgbds/` (`rgbasm.exe` etc.)
 - [SameBoy](https://sameboy.github.io/) 1.0.5 to `gameboy/tools/sameboy/`
+
+**Amiga**: needs Python 3
+- [vasm](http://sun.hasenbraten.de/vasm/) 2.0f (`vasmm68k_mot_win64.zip`) and [vlink](http://sun.hasenbraten.de/vlink/) 0.18a to `amiga/tools/vasm/`
+- [WinUAE](https://www.winuae.net/) 6.1.0 x64 to `amiga/tools/winuae/`, plus an empty `winuae.ini` there (portable mode)
+- No Kickstart needed to start: WinUAE's built-in AROS ROM boots the disk. See the game's README.
 
 Then run `build.bat` in a game's folder. C64 games build and start in VICE
 (`build.bat norun` only builds). Out of Coffee: `run.bat` builds and plays it,

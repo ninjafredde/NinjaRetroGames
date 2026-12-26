@@ -3,6 +3,8 @@ c64/tools/KickAssembler/
 c64/tools/GTK3VICE-*/
 gameboy/tools/rgbds/
 gameboy/tools/sameboy/
+amiga/tools/vasm/
+amiga/tools/winuae/
 
 # Build output: built disks/ROMs go to GitHub Releases
 build/

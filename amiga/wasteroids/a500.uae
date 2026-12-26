@@ -1,0 +1,16 @@
+config_description=Wasteroids: Amiga 500, OCS, PAL, 512K chip + 512K slow
+use_gui=no
+kickstart_rom_file=:AROS
+cpu_type=68000
+cpu_speed=real
+cpu_compatible=true
+chipset=ocs
+chipset_compatible=A500
+ntsc=false
+chipmem_size=1
+bogomem_size=2
+fastmem_size=2
+nr_floppies=1
+floppy0type=0
+floppy_speed=100
+joyport1=kbd2
