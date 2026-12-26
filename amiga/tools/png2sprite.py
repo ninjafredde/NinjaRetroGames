@@ -20,9 +20,12 @@ Output, ready to incbin:
     <out>.bin       the sprites in channel order: strip 0 (even, odd if attached), strip 1, ...
                     With --mirror, then the same again for the picture flipped left-right.
     <out>_pal.bin   the palette, $0RGB words: 16 (attached) or 4
+    <out>_mask.bin  with --mask: per line, width/16 words, 1 where the picture isn't see-through
+                    (bit 15 = the leftmost pixel); with --mirror the flipped picture's after.
+                    For collisions: AND it with what's under the sprite.
     <out>.i         <SYM>_W, <SYM>_H, <SYM>_SPRITES (per picture), <SYM>_BYTES (per sprite)
 
-    python png2sprite.py ship.png -o gen/ship --sym SHIP --attached --mirror
+    python png2sprite.py ship.png -o gen/ship --sym SHIP --attached --mirror [--mask]
 """
 import argparse
 import struct
@@ -57,6 +60,7 @@ def main():
     ap.add_argument("--sym", required=True, help="name for the assembler symbols, e.g. SHIP")
     ap.add_argument("--attached", action="store_true", help="15 colours: a pair of sprites per strip")
     ap.add_argument("--mirror", action="store_true", help="also the picture flipped left-right")
+    ap.add_argument("--mask", action="store_true", help="also <out>_mask.bin, for collisions")
     a = ap.parse_args()
 
     im = Image.open(a.png)
@@ -80,6 +84,13 @@ def main():
             if a.attached:
                 words += sprite(px, x0, im.height, 2)
     open(a.out + ".bin", "wb").write(struct.pack(f">{len(words)}H", *words))
+    if a.mask:
+        mask = []
+        for px in pictures:
+            for y in range(im.height):
+                for x0 in range(0, im.width, 16):
+                    mask.append(sum(0x8000 >> i for i in range(16) if px(x0 + i, y)))
+        open(a.out + "_mask.bin", "wb").write(struct.pack(f">{len(mask)}H", *mask))
 
     pal = im.getpalette()[:3 * colours]
     pal += [0] * (3 * colours - len(pal))

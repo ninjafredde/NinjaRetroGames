@@ -14,6 +14,8 @@
 ; Rocks drift through the belt (art/rock_big.png): shoot a big one and it splits into two small
 ; ones (art/rock_small.png) that fly off diagonally; shoot a small one and it explodes
 ; (art/boom.png). There are always 3 big rocks about.
+; Fly into the terrain or a rock and the ship explodes; a moment later it comes back, flashing,
+; and rocks can't hurt it until it stops.
 ;
 ; HOW THE ROCKS ARE DRAWN: BLITTER OBJECTS (BOBS)
 ; The rocks are drawn into the front playfield's memory by the BLITTER, the chip that copies
@@ -169,6 +171,13 @@ SPLIT_VY        = 12                    ; ...and 1.5 up or down
         endif
 BOOM_TICKS      = 4                     ; frames per explosion frame
 BIG_FAR         = 160                   ; a big rock this far off the display is let go
+ROCK_EDGE       = 3                     ; the ship touches a rock this far inside its square
+DEAD_TIME       = 50                    ; frames from the ship exploding to it coming back
+SAFE_TIME       = 100                   ; frames it flashes after, and rocks can't hurt it
+
+        ifne    SHIP_W-32
+        fail    "ship_terrain expects a 32 pixel wide ship (one long of mask per line)"
+        endif
 LEVEL_W         = MAP_W*16              ; the level's width in pixels: it loops
 
 SPEED_MAX       = 6*8                   ; speeds are in 1/8 pixel per frame: 6 pixels
@@ -261,6 +270,7 @@ main_loop:
         bsr     move_shots
         bsr     move_rocks
         bsr     hit_rocks
+        bsr     check_ship
         bsr     spawn_rocks
         bsr     render                  ; and drawn into the screen not on show
         lea     frame(pc),a0
@@ -300,6 +310,10 @@ wait_vblank:
 ; other frame. Up/down: climb and dive. Fire: shoot. The view moves on by the speed.
 read_joystick:
         move.w  JOY1DAT(a6),d0
+        move.w  dead(pc),d1
+        beq.s   .live
+        moveq   #0,d0                   ; exploded: nobody at the stick
+.live:
         move.w  d0,d2
         lsr.w   #1,d2
         eor.w   d0,d2                   ; bit 0 = down (bit 1 xor 0), bit 8 = up (bit 9 xor 8)
@@ -363,7 +377,9 @@ read_joystick:
         beq.s   .ready
         subq.w  #1,(a0)
         rts
-.ready: btst    #7,CIAA_PRA             ; 0 = held
+.ready: move.w  dead(pc),d1
+        bne.s   .no_fire
+        btst    #7,CIAA_PRA             ; 0 = held
         bne.s   .no_fire
         bsr.s   fire_shot
 .no_fire:
@@ -438,11 +454,24 @@ move_ship:
 ; ---------------------------------------------------------------------------
 ; Every frame: the ship's and the shots' position words, and the copper's sprite pointers.
 update_sprites:
-        lea     ship_sprites(pc),a2
+        lea     cop_sprites+2(pc),a3
+        move.w  dead(pc),d0             ; no ship while it's exploded,
+        bne.s   .hidden
+        move.w  safe(pc),d0             ; and every other 4 frames while it's flashing
+        beq.s   .shown
+        btst    #2,frame+1(pc)
+        beq.s   .shown
+.hidden:
+        moveq   #SHIP_SPRITES-1,d7
+.hide:  lea     null_sprite(pc),a0
+        bsr     point_sprite
+        dbf     d7,.hide
+        bra.s   .shots
+.shown: lea     ship_sprites(pc),a2
         move.w  facing(pc),d0
         beq.s   .right
         lea     SHIP_SPRITES*SHIP_BYTES(a2),a2 ; facing left: the mirrored set
-.right: lea     cop_sprites+2(pc),a3
+.right:
         moveq   #0,d6                   ; this strip's x within the ship
         moveq   #SHIP_SPRITES/2-1,d7
 .strip: move.w  ship_x(pc),d0
@@ -462,7 +491,7 @@ update_sprites:
         add.w   #16,d6
         dbf     d7,.strip
 
-        lea     shots(pc),a4            ; sprites 4-6
+.shots: lea     shots(pc),a4            ; sprites 4-6
         lea     shot_sprites(pc),a2
         moveq   #SHOTS-1,d7
 .shot:  lea     null_sprite(pc),a0
@@ -1013,19 +1042,7 @@ spawn_rocks:
 spawn_big:
         move.w  #BIG,(a0)
         clr.w   ROCK_T(a0)
-        move.l  view_x(pc),d1
-        lsr.l   #3,d1
-        divu    #LEVEL_W,d1
-        swap    d1                      ; the view's place in the level
-        add.w   d3,d1
-        ext.l   d1
-        bpl.s   .x_low
-        add.l   #LEVEL_W,d1
-.x_low: cmp.l   #LEVEL_W,d1
-        blt.s   .x_ok
-        sub.l   #LEVEL_W,d1
-.x_ok:  lsl.l   #3,d1
-        move.l  d1,ROCK_X(a0)
+        bsr.s   rock_at
         bsr     random
         mulu    #LINES-BIG_H-2*ROCK_TOP,d0
         swap    d0                      ; 0 to the range
@@ -1048,6 +1065,203 @@ spawn_big:
         ifd     TEST_ROCKS
         clr.w   ROCK_VY(a0)
         endif
+        rts
+
+; Rock a0's place in the level: d3 pixels across the display (round the level's loop).
+rock_at:
+        move.l  view_x(pc),d1
+        lsr.l   #3,d1
+        divu    #LEVEL_W,d1
+        swap    d1                      ; the view's place in the level
+        add.w   d3,d1
+        ext.l   d1
+        bpl.s   .x_low
+        add.l   #LEVEL_W,d1
+.x_low: cmp.l   #LEVEL_W,d1
+        blt.s   .x_ok
+        sub.l   #LEVEL_W,d1
+.x_ok:  lsl.l   #3,d1
+        move.l  d1,ROCK_X(a0)
+        rts
+
+; ---------------------------------------------------------------------------
+; The ship against the terrain (pixel by pixel) and the rocks (squares a little smaller than
+; their pictures). A hit and it explodes; DEAD_TIME later it comes back, safe from rocks for
+; SAFE_TIME.
+check_ship:
+        lea     dead(pc),a0
+        tst.w   (a0)
+        beq.s   .alive
+        subq.w  #1,(a0)
+        beq     respawn
+        rts
+.alive: move.w  ship_y(pc),d3           ; the terrain always (it comes back somewhere clear)
+        bsr     ship_terrain
+        bne     .hit
+        lea     safe(pc),a0             ; the rocks unless it's just come back
+        tst.w   (a0)
+        beq.s   .rocks
+        subq.w  #1,(a0)
+        rts
+.rocks: lea     rocks(pc),a3
+        moveq   #MAX_ROCKS-1,d6
+.rock:  move.w  (a3),d4
+        beq.s   .next
+        cmp.w   #BOOM,d4
+        beq.s   .next
+        move.l  a3,a0
+        bsr     rock_dx                 ; d0 = the rock's left edge on the display
+        moveq   #BIG_W-ROCK_EDGE,d3
+        cmp.w   #BIG,d4
+        beq.s   .size
+        moveq   #SMALL_W-ROCK_EDGE,d3
+.size:  move.w  ship_x(pc),d1           ; across: the ship's x+3 to x+29...
+        addq.w  #3,d1
+        move.w  d0,d2
+        add.w   d3,d2                   ; ...against the rock less its edge
+        cmp.w   d2,d1
+        bge.s   .next
+        add.w   #SHIP_W-6,d1
+        addq.w  #ROCK_EDGE,d0
+        cmp.w   d1,d0
+        bge.s   .next
+        move.w  ROCK_Y(a3),d0           ; and down: the ship's lines 3 to 13
+        asr.w   #3,d0
+        move.w  ship_y(pc),d1
+        addq.w  #3,d1
+        move.w  d0,d2
+        add.w   d3,d2
+        cmp.w   d2,d1
+        bge.s   .next
+        add.w   #10,d1
+        addq.w  #ROCK_EDGE,d0
+        cmp.w   d1,d0
+        bge.s   .next
+        move.w  #BOOM,(a3)              ; the rock goes up too
+        clr.w   ROCK_T(a3)
+        bra.s   .hit
+.next:  lea     ROCK_SIZE(a3),a3
+        dbf     d6,.rock
+        rts
+.hit:   lea     dead(pc),a0
+        move.w  #DEAD_TIME,(a0)
+        moveq   #2,d5                   ; two bursts, along the ship
+.boom:  bsr     free_rock
+        beq.s   .no_room
+        move.w  ship_x(pc),d3
+        add.w   d5,d3
+        bsr     rock_at
+        move.w  #BOOM,(a0)
+        clr.w   ROCK_T(a0)
+        move.w  ship_y(pc),d0
+        lsl.w   #3,d0
+        move.w  d0,ROCK_Y(a0)
+        clr.l   ROCK_VX(a0)             ; and ROCK_VY: they stay put
+        add.w   #12,d5
+        cmp.w   #14,d5
+        ble.s   .boom
+.no_room:
+        rts
+
+; The ship comes back where it was across, at the first height near the middle that's clear.
+respawn:
+        lea     respawn_ys(pc),a2
+.try:   move.w  (a2)+,d3
+        bmi.s   .any
+        bsr.s   ship_terrain
+        bne.s   .try
+        bra.s   .set
+.any:   move.w  respawn_ys(pc),d3       ; nowhere clear: the middle, it's safe for a while
+.set:   lea     ship_y(pc),a0
+        move.w  d3,(a0)
+        lea     safe(pc),a0
+        move.w  #SAFE_TIME,(a0)
+        rts
+respawn_ys:
+        dc.w    120,104,136,88,152,72,168,56,184,40,200,24,216,-1
+
+; Does the ship, at height d3, touch a solid pixel of the tiles? d0 nonzero (Z clear) if it does.
+; Each line of the ship's picture has a 32-bit mask (png2sprite.py --mask). The tiles' pixels
+; under that line are gathered the same way, 32 bits from the 3 map columns the ship can span
+; (any colour but 0 is solid), and the two are ANDed.
+ship_terrain:
+        movem.l d1-d7/a0-a5,-(sp)
+        lea     ship_mask(pc),a0
+        move.w  facing(pc),d0
+        beq.s   .right
+        lea     SHIP_H*4(a0),a0         ; facing left: the mirrored mask
+.right: move.l  view_x(pc),d5
+        lsr.l   #3,d5
+        moveq   #0,d0
+        move.w  ship_x(pc),d0
+        add.l   d0,d5                   ; the ship's left edge in the world, in pixels
+        moveq   #15,d6
+        and.w   d5,d6                   ; its pixel in its column: the shift
+        lsr.l   #4,d5
+        divu    #MAP_W,d5
+        clr.w   d5
+        swap    d5                      ; its map column (the level loops)
+        lea     map(pc),a2
+        move.w  d5,d0
+        lsl.w   #4,d0                   ; 16 bytes a map column
+        lea     (a2,d0.w),a1
+        bsr.s   .next_col
+        lea     (a2,d0.w),a3
+        bsr.s   .next_col
+        lea     (a2,d0.w),a4
+        lea     tiles(pc),a2
+        moveq   #SHIP_H-1,d7
+.line:  move.l  (a0)+,d5                ; the ship's pixels on this line
+        beq.s   .next
+        moveq   #15,d2
+        and.w   d3,d2
+        mulu    #PLANES*2,d2            ; the line's bytes in a tile
+        move.w  d3,d4
+        lsr.w   #4,d4                   ; the row of tiles
+        move.l  a1,a5
+        bsr.s   .pixels
+        move.w  d0,d1
+        swap    d1
+        move.l  a3,a5
+        bsr.s   .pixels
+        move.w  d0,d1                   ; column 0's 16 pixels, then column 1's
+        lsl.l   d6,d1                   ; from the ship's left edge on
+        move.l  a4,a5
+        bsr.s   .pixels
+        and.l   #$ffff,d0               ; and the first of column 2's that shifted in
+        lsl.l   d6,d0
+        swap    d0
+        or.w    d0,d1
+        and.l   d5,d1
+        bne.s   .hit
+.next:  addq.w  #1,d3
+        dbf     d7,.line
+        moveq   #0,d0
+        bra.s   .out
+.hit:   moveq   #1,d0
+.out:   movem.l (sp)+,d1-d7/a0-a5
+        tst.l   d0
+        rts
+
+.next_col:                              ; d0 = the next map column's offset, round the loop
+        addq.w  #1,d5
+        cmp.w   #MAP_W,d5
+        blo.s   .col_ok
+        moveq   #0,d5
+.col_ok:
+        move.w  d5,d0
+        lsl.w   #4,d0
+        rts
+
+.pixels:                                ; d0.w = which of the 16 pixels on this line of the
+        moveq   #0,d0                   ; tile in row d4 of map column a5 are solid
+        move.b  (a5,d4.w),d0
+        mulu    #TILE_BYTES,d0
+        add.w   d2,d0
+        lea     (a2,d0.w),a5
+        move.w  (a5)+,d0                ; any plane set: not colour 0
+        or.w    (a5)+,d0
+        or.w    (a5),d0
         rts
 
 ; d0.w = the next number from a simple generator (seed * 25173 + 13849, 16 bits).
@@ -1123,6 +1337,8 @@ facing:         dc.w    0               ; 0 = right, 1 = left
 ship_x:         dc.w    SHIP_X_RIGHT    ; on the display
 ship_y:         dc.w    120
 fire_wait:      dc.w    0               ; frames until the next shot
+dead:           dc.w    0               ; frames until the exploded ship comes back, 0 = flying
+safe:           dc.w    0               ; frames rocks can't hurt it (flashing)
 shots:          dcb.b   SHOTS*SHOT_SIZE,0
 
 ; Colours are 12 bits, $0RGB, 16 steps per gun.
@@ -1141,6 +1357,7 @@ ship_palette:   incbin  "gen/ship_pal.bin"
 
 ; Sprite lists (sprite DMA reads these, so they live in chip memory like everything here).
 ship_sprites:   incbin  "gen/ship.bin"  ; png2sprite.py: art/ship.png, then mirrored
+ship_mask:      incbin  "gen/ship_mask.bin" ; a long per line: where the ship is, for collisions
 shot_sprites:                           ; 3 shots: position words, 2 lines, the end
         rept    SHOTS
         dc.w    0,0                     ; SPRxPOS, SPRxCTL (update_sprites)

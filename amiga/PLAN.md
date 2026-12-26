@@ -85,7 +85,12 @@ the radio. Code in `wasteroids/`.
    a shot splits a big one into 2 small ones (along the shot, up and down), a small one explodes
    (4 frames). 49.9 fps in WinUAE. `set DEFS=-DTEST_ROCKS` builds with still rocks on the line of
    fire. Disk: 109 KB game + 150 KB cleared.
-   Next: 4c ship collisions (terrain from the map, rocks), 4d waves + a counter.
+   **4c done 2026-12-26:** the ship against the terrain pixel by pixel (`png2sprite.py --mask`:
+   a long per ship line, ANDed with the tile pixels under it, any colour but 0 solid) and
+   against rocks (squares 3 px inside the pictures). A hit: two bursts, no ship for 1 s, back at
+   the first clear height near the middle, flashing for 2 s while rocks can't hurt it (the
+   terrain always can). No lives yet (step 6).
+   Next: 4d waves + a counter.
 5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's

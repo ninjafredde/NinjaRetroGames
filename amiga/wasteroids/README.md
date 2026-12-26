@@ -4,14 +4,15 @@ The C64 shooter [A Pain in the Asteroids](../../c64/pain-in-the-asteroids/), mad
 Amiga 500: horizontal, with parallax. 68000 assembly (vasm). It boots from its own floppy and
 takes the machine over. The plan and the steps are in [../PLAN.md](../PLAN.md).
 
-## Now: step 4, rocks
+## Now: step 4, rocks and crashes
 Sparrow One flies over a two-layer parallax asteroid belt: 16x16 tiles in front, a painted
 picture behind at a quarter of the speed (dual playfield), the copper sky behind both.
 The ship is made of hardware sprites (two attached pairs: 32x16 in 15 colours), the shots
 are three more sprites. Rocks drift through the belt, drawn by the blitter into a double
 buffered screen: shoot a big one and it splits in two small ones, shoot a small one and it
-explodes. There are always 3 big rocks about. No collisions with the ship yet: it flies
-through rock and rocks (next).
+explodes. There are always 3 big rocks about. Touch the terrain (pixel exact) or a rock and
+the ship explodes; it comes back a second later, flashing, and rocks can't hurt it until it
+stops. No lives or score yet.
 
 Joystick in port 2:
 - left / right: turn that way and thrust; with nothing held it coasts to a stop. Facing right
@@ -40,9 +41,10 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   see-through (the sky). It loops sideways, so its right edge should join its left.
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
 - `art/ship.png`: Sparrow One facing right, 32x16, an indexed PNG of 16 colours (0 see-through).
-  The build makes the left-facing copy. Width must be a multiple of 16 (one attached sprite pair
-  per 16 pixels). Its colours 9-11 and 13-15 are also the shots' colours (sprites 4-6 share
-  them), so keep 11 and 15 bright. `../tools/png2sprite.py` turns it into sprite lists.
+  The build makes the left-facing copy and a collision mask. Keep it 32 wide: one attached
+  sprite pair per 16 pixels, and the collision code reads one long per line. Its colours 9-11
+  and 13-15 are also the shots' colours (sprites 4-6 share them), so keep 11 and 15 bright.
+  `../tools/png2sprite.py` turns it into sprite lists.
 - `art/rock_big.png` (32x32), `art/rock_small.png` (16x16), `art/boom.png` (4 frames of 16x16
   side by side): the rocks and the explosion, indexed PNGs in the **tiles' palette** (they are
   drawn into the same playfield), colour 0 see-through. `../tools/png2bob.py` turns them into
