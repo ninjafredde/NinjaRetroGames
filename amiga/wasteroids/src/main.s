@@ -90,6 +90,11 @@
         include "gen/rock_small.i"      ; SMALL_...
         include "gen/boom.i"            ; BOOM_...
         include "gen/waves.i"           ; WAVES: lines in art/waves.txt
+        include "gen/snd_shot.i"        ; SND_SHOT_LEN (words), SND_SHOT_PER: wav2sample.py
+        include "gen/snd_split.i"
+        include "gen/snd_boom.i"
+        include "gen/snd_crash.i"
+        include "gen/snd_squelch.i"
 
 CUSTOM          = $dff000               ; the custom chips' registers, offsets below
 DMACONR         = $002
@@ -110,6 +115,10 @@ JOY1DAT         = $00c                  ; joystick in port 2
 INTENA          = $09a
 INTREQ          = $09c
 DMACON          = $096
+AUD0LC          = $0a0                  ; Paula's channel 0; each next channel $10 on:
+AUD_LEN         = 4                     ;   + the length in words
+AUD_PER         = 6                     ;   + the period (colour clocks a sample)
+AUD_VOL         = 8                     ;   + the volume, 0-64
 COP1LC          = $080                  ; where the copper list starts
 COPJMP1         = $088                  ; write anything here: copper restarts at COP1LC
 SPR0CTL         = $142                  ; sprite n's control word is at $142 + 8*n
@@ -212,6 +221,24 @@ SHOT_SPEED      = 10                    ; pixels per frame across the screen
 SHOT_GAP        = 6                     ; frames between shots while fire is held
 SHOT_H          = 2                     ; lines
 SHOT_SIZE       = 6                     ; a shot: direction (0 = free), x, y
+
+; Sounds: an entry of sfx_table each (SFX_ENTRY bytes): the sample's offset from the table.l,
+; length.w, period.w, volume.w, channel.w (-1 = take turns on 1 and 3, for the rocks), frames.w.
+; Channels 0 and 3 come out on the left, 1 and 2 on the right.
+SFX_SHOT        = 0
+SFX_SPLIT       = 1
+SFX_BOOM        = 2
+SFX_CRASH       = 3
+SFX_SQUELCH     = 4
+SFX_ENTRY       = 16                    ; + frames it plays (from length and period), + spare
+FRAME_CLOCKS    = 3546895/50            ; colour clocks in a PAL frame
+SV_STARTED      = 0                     ; sfx_vars
+SV_LINE         = 2
+SV_WISH         = 4
+SV_ON           = 6
+SV_TURN         = 8
+SV_WANT         = 10
+SV_LEFT         = 18
 COUNTER_X       = 8                     ; the counter: where on the display
 COUNTER_Y       = 2
 COUNTER_H       = 7                     ; lines (the font's height)
@@ -334,6 +361,7 @@ main_loop:
         endif
         bsr     show_screen             ; last frame's drawing goes on show (the copper list)...
         bsr     update_sprites          ; ...and the sprites where they were when it was drawn
+        bsr     sound_frame             ; sounds asked for last frame: set up (sound_start below)
         bsr     read_joystick           ; then the next frame: the ship's speed and height,
         bsr     move_ship               ; the view moves on
         bsr     move_shots
@@ -341,6 +369,7 @@ main_loop:
         bsr     hit_rocks
         bsr     check_ship
         bsr     run_wave
+        bsr     sound_start             ; ...and they start, the frame's work done
         bsr     render                  ; and drawn into the screen not on show
         lea     frame(pc),a0
         addq.w  #1,(a0)
@@ -527,7 +556,8 @@ fire_shot:
 .set:   move.w  d0,2(a0)
         lea     fire_wait(pc),a1
         move.w  #SHOT_GAP,(a1)
-        rts
+        moveq   #SFX_SHOT,d0
+        bra     play_sfx
 
 ; Shots fly straight across the screen until they leave it.
 move_shots:
@@ -1144,8 +1174,12 @@ hit_rocks:
         beq.s   .split
         move.w  #BOOM,(a3)              ; a small rock explodes
         clr.w   ROCK_T(a3)
+        moveq   #SFX_BOOM,d0
+        bsr     play_sfx
         bra.s   .next_shot
-.split: move.w  #SMALL,(a3)             ; a big one: this half flies up...
+.split: moveq   #SFX_SPLIT,d0
+        bsr     play_sfx
+        move.w  #SMALL,(a3)             ; a big one: this half flies up...
         moveq   #SPLIT_VX,d0
         tst.w   d5
         bpl.s   .along
@@ -1241,6 +1275,8 @@ run_wave:
 ; The next wave (a4 = wv): its line of art/waves.txt (after the last, the last again), and
 ; its first big rocks straight away, in sight ahead of the ship.
 next_wave:
+        moveq   #SFX_SQUELCH,d0         ; the captain's channel opens
+        bsr     play_sfx
         cmp.w   #99,WV_NUM(a4)
         bhs.s   .num
         addq.w  #1,WV_NUM(a4)
@@ -1394,6 +1430,8 @@ check_ship:
         rts
 .hit:   lea     dead(pc),a0
         move.w  #DEAD_TIME,(a0)
+        moveq   #SFX_CRASH,d0
+        bsr     play_sfx
         moveq   #2,d5                   ; two bursts, along the ship
 .boom:  bsr     free_rock
         beq.s   .no_room
@@ -1514,6 +1552,115 @@ ship_terrain:
         rts
 
 ; d0.w = the next number from a simple generator (seed * 25173 + 13849, 16 bits).
+; ---------------------------------------------------------------------------
+; Sound. Paula plays a sample by DMA: given where it is (AUDxLC), its length (AUDxLEN), how
+; fast (AUDxPER) and how loud (AUDxVOL), and its channel's DMA turned on, it fetches the
+; sample by itself, and when it reaches the end it starts again from AUDxLC/AUDxLEN. Those two
+; are only read at each (re)start, so once a sound is under way we point them at a word of
+; silence: the sound plays once, then the channel loops that silent word.
+;
+; play_sfx only notes the wish (d0 = SFX_...; every register kept), so the game can ask from
+; anywhere; sound_frame, once a frame, does the hardware part.
+play_sfx:
+        ifd     NO_SOUND                ; test build: silent, everything else the same
+        rts
+        endif
+        movem.l d0-d1/a0,-(sp)
+        lsl.w   #4,d0                   ; * SFX_ENTRY
+        lea     sfx_table(pc),a0
+        move.w  10(a0,d0.w),d1          ; its channel
+        lea     sfx_vars(pc),a0
+        tst.w   d1
+        bpl.s   .chan
+        eor.w   #2,SV_TURN(a0)          ; -1: the rocks take turns on 1 and 3
+        move.w  SV_TURN(a0),d1
+.chan:  bset    d1,SV_WISH+1(a0)
+        add.w   d1,d1
+        move.w  d0,SV_WANT(a0,d1.w)     ; the newest wish on a channel wins
+        movem.l (sp)+,d0-d1/a0
+        rts
+
+; Kept short, as it runs every frame: channel masks (bit n = channel n) say which need anything.
+sound_frame:
+        lea     sfx_vars(pc),a0
+        move.w  SV_ON(a0),d2            ; (a channel started is also on)
+        or.w    SV_WISH(a0),d2
+        beq     .done                   ; nothing playing or asked for
+        move.w  SV_STARTED(a0),d2       ; started last frame: after this play, silence
+        beq.s   .count
+        clr.w   SV_STARTED(a0)
+        lea     silence(pc),a1
+        lea     AUD0LC(a6),a2
+.quiet: lsr.w   #1,d2
+        bcc.s   .q_next
+        move.l  a1,(a2)
+        move.w  #1,AUD_LEN(a2)
+.q_next:
+        lea     $10(a2),a2
+        tst.w   d2
+        bne.s   .quiet
+.count: move.w  SV_ON(a0),d2            ; played out: DMA off, so the channel stops fetching
+        beq.s   .wishes                 ; (its slots each line go back to the blitter)
+        lea     SV_LEFT(a0),a1
+        moveq   #0,d3
+        moveq   #1,d4
+.c:     lsr.w   #1,d2
+        bcc.s   .c_next
+        subq.w  #1,(a1)
+        bne.s   .c_next
+        or.w    d4,d3
+.c_next:
+        addq.l  #2,a1
+        add.w   d4,d4
+        tst.w   d2
+        bne.s   .c
+        tst.w   d3
+        beq.s   .wishes
+        move.w  d3,DMACON(a6)
+        eor.w   d3,SV_ON(a0)
+.wishes:
+        move.w  SV_WISH(a0),d3          ; new sounds
+        beq.s   .done
+        clr.w   SV_WISH(a0)
+        move.w  d3,DMACON(a6)           ; their DMA off (no SET bit): they stop
+        or.w    d3,SV_ON(a0)
+        move.w  d3,SV_STARTED(a0)       ; sound_start turns them on
+        move.b  VPOSR+2(a6),SV_LINE(a0) ; the beam's line now (its low 8 bits)
+        lea     sfx_table(pc),a3
+        lea     SV_WANT(a0),a1
+        lea     AUD0LC(a6),a2
+.set:   lsr.w   #1,d3
+        bcc.s   .s_next
+        move.w  (a1),d0
+        move.l  a3,d1
+        add.l   (a3,d0.w),d1
+        move.l  d1,(a2)                 ; AUDxLC: where the sample is
+        move.w  4(a3,d0.w),AUD_LEN(a2)
+        move.w  6(a3,d0.w),AUD_PER(a2)
+        move.w  8(a3,d0.w),AUD_VOL(a2)
+        move.w  12(a3,d0.w),SV_LEFT-SV_WANT(a1) ; frames it plays
+.s_next:
+        addq.l  #2,a1
+        lea     $10(a2),a2
+        tst.w   d3
+        bne.s   .set
+.done:  rts
+
+; Paula only notices a channel's DMA went off at the end of a sample period, so it must stay
+; off a while: 3 whole lines (227 colour clocks each, more than the slowest period here). The
+; game's own work since sound_frame nearly always takes longer; if not, wait the rest here.
+sound_start:
+        lea     sfx_vars(pc),a0
+        move.w  SV_STARTED(a0),d3
+        beq.s   .none
+.wait:  move.b  VPOSR+2(a6),d0
+        sub.b   SV_LINE(a0),d0
+        cmp.b   #3,d0
+        blo.s   .wait
+        or.w    #$8000,d3
+        move.w  d3,DMACON(a6)           ; SET + those channels: they start
+.none:  rts
+
 random:
         move.w  seed(pc),d0
         mulu    #25173,d0
@@ -1590,6 +1737,14 @@ fire_wait:      dc.w    0               ; frames until the next shot
 dead:           dc.w    0               ; frames until the exploded ship comes back, 0 = flying
 safe:           dc.w    0               ; frames rocks can't hurt it (flashing)
 wv:             dcb.b   WV_SIZE,0       ; the wave under way
+sfx_vars:                               ; the sound bookkeeping, at SV_... offsets
+        dc.w    0                       ; SV_STARTED: channels set up this frame (silenced next)
+        dc.b    0,0                     ; SV_LINE: the beam's line then
+        dc.w    0                       ; SV_WISH: channels play_sfx asked for
+        dc.w    0                       ; SV_ON: channels playing
+        dc.w    1                       ; SV_TURN: the rocks' channel, 1 or 3
+        dc.w    0,0,0,0                 ; SV_WANT: per channel, the sound asked for (table offset)
+        dc.w    0,0,0,0                 ; SV_LEFT: per channel, frames until it has played
         ifd     SHOW_LATE
 late:           dc.w    0               ; frames the main loop missed (so far in this 128)
 late_shown:     dc.w    0               ; ... in the last 128 times round
@@ -1649,6 +1804,25 @@ waves:  incbin  "gen/waves.bin"         ; waves2bin.py: art/waves.txt
 rock_big:       incbin  "gen/rock_big.bin"   ; png2bob.py: art/rock_big.png
 rock_small:     incbin  "gen/rock_small.bin" ; art/rock_small.png
 boom:           incbin  "gen/boom.bin"       ; art/boom.png, 4 frames
+
+; Sounds (Paula reads these by DMA: chip memory too). wav2sample.py: art/sounds/*.wav
+sfx_table:
+        dc.l    snd_shot-sfx_table
+        dc.w    SND_SHOT_LEN,SND_SHOT_PER,40,0,SND_SHOT_LEN*2*SND_SHOT_PER/FRAME_CLOCKS+2,0
+        dc.l    snd_split-sfx_table
+        dc.w    SND_SPLIT_LEN,SND_SPLIT_PER,56,-1,SND_SPLIT_LEN*2*SND_SPLIT_PER/FRAME_CLOCKS+2,0
+        dc.l    snd_boom-sfx_table
+        dc.w    SND_BOOM_LEN,SND_BOOM_PER,52,-1,SND_BOOM_LEN*2*SND_BOOM_PER/FRAME_CLOCKS+2,0
+        dc.l    snd_crash-sfx_table
+        dc.w    SND_CRASH_LEN,SND_CRASH_PER,64,2,SND_CRASH_LEN*2*SND_CRASH_PER/FRAME_CLOCKS+2,0
+        dc.l    snd_squelch-sfx_table
+        dc.w    SND_SQUELCH_LEN,SND_SQUELCH_PER,36,2,SND_SQUELCH_LEN*2*SND_SQUELCH_PER/FRAME_CLOCKS+2,0
+silence:        dc.w    0               ; what a channel loops once its sound is done
+snd_shot:       incbin  "gen/snd_shot.bin"
+snd_split:      incbin  "gen/snd_split.bin"
+snd_boom:       incbin  "gen/snd_boom.bin"
+snd_crash:      incbin  "gen/snd_crash.bin"
+snd_squelch:    incbin  "gen/snd_squelch.bin"
 
 copper:
         dc.w    $008e,$2c81             ; DIWSTRT: the display window, PAL 320x256

@@ -198,10 +198,44 @@ at full speed. Three changes fixed it:
 
 After that: 0 frames missed, right through wave 12.
 
+## Sound: Paula
+
+Paula is the chip that plays sound: four channels, each playing **8-bit samples** (a
+recording, a number from -128 to 127 for each moment) straight out of chip memory by itself.
+The game only tells a channel four things: where the sample is, how long it is, how fast to
+play it (the *period*: how many ticks of the Amiga's 3.5 MHz clock each sample lasts) and how
+loud (0-64). Then it switches that channel on and gets back to the game.
+
+Channels 0 and 3 come out of the left speaker, 1 and 2 out of the right. The shot is on
+channel 0; the rocks' crunches and booms take turns on 1 and 3, so a busy wave bounces between
+the speakers; the crash and the captain's radio squelch share channel 2.
+
+Two quirks, both handled:
+
+- **A channel loops.** When it reaches the end of a sample it starts again. So once a sound has
+  started, the game points the channel at a single silent word: the sound plays once, then the
+  channel "loops" silence, and when the sound's time is up its channel is switched off.
+- **Restarting needs a pause.** A channel switched off has to stay off a moment (until its next
+  sample tick) before it's switched on again, or it carries on with the old sound. The game sets
+  new sounds up early in the frame and switches them on after the frame's work, so the pause
+  costs nothing.
+
+The sounds start as ordinary WAV files (`art/sounds/`). `wav2sample.py` mixes each to mono,
+resamples it (11 kHz for the shot and the radio, 7-8 kHz for the explosions: low sounds don't
+need more) and turns it into signed bytes. All five together are 17 KB. These ones are made by
+a little synthesiser script: the shot is a square wave falling in pitch; the explosions are
+random levels held for longer and longer, so the noise falls in pitch as it dies, the old arcade
+boom.
+
+Sound isn't quite free: while a channel plays, Paula takes 4 memory slots on every line that
+the blitter would otherwise use, about 2% of its time. In the stress test (rocks held in the
+line of fire, firing nonstop) the busiest moment of wave 9 now misses 2 frames in 128; normal
+play misses none.
+
 ## How it's built
 
 ```
-art/*.png, map.txt, waves.txt ──> Python converters ──> src/gen/*.bin
+art/*.png, *.txt, sounds/*.wav ──> Python converters ──> src/gen/*.bin
                                    (tools/, ../tools/)        │
 src/main.s + src/boot.s ──> vasm (assembler) ──> game.bin, boot.bin
                                                      │
@@ -247,8 +281,7 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Step 5, sound:** Paula's four channels. Shots, explosions, the captain's radio squelch,
-  then music.
+- **Step 5, music:** the sound effects are in; a tune next.
 - **Step 6, the game around it:** title picture, lives, launching from and docking with the
   Dilettante, the captain's memos between waves.
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

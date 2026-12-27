@@ -26,6 +26,11 @@ python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --
 python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1
 python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --frame 16 || exit /b 1
 python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || exit /b 1
+python "%T%\wav2sample.py" art\sounds\shot.wav -o src\gen\snd_shot --sym SND_SHOT --rate 11025 --normalise || exit /b 1
+python "%T%\wav2sample.py" art\sounds\split.wav -o src\gen\snd_split --sym SND_SPLIT --rate 8000 --normalise || exit /b 1
+python "%T%\wav2sample.py" art\sounds\boom.wav -o src\gen\snd_boom --sym SND_BOOM --rate 8000 --normalise || exit /b 1
+python "%T%\wav2sample.py" art\sounds\crash.wav -o src\gen\snd_crash --sym SND_CRASH --rate 7000 --normalise || exit /b 1
+python "%T%\wav2sample.py" art\sounds\squelch.wav -o src\gen\snd_squelch --sym SND_SQUELCH --rate 11025 --normalise || exit /b 1
 
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1

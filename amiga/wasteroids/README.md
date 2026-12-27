@@ -34,6 +34,7 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   - `-DSHOW_LATE` the counter shows frames the game missed in the last 128 instead of hits
     (WinUAE's FPS is the emulated screen's, always 50: this is the game's own)
   - `-DDEBUG_TRAPS` a crash stops the game and draws what and where as stripes
+  - `-DNO_SOUND` silent, everything else the same (to measure what sound costs)
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
@@ -63,6 +64,10 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   side by side): the rocks and the explosion, indexed PNGs in the **tiles' palette** (they are
   drawn into the same playfield), colour 0 see-through. `../tools/png2bob.py` turns them into
   bobs (picture + mask).
+- `art/sounds/*.wav`: the sound effects (shot, split, boom, crash, squelch). Any WAV works
+  (mono or stereo, any rate); `../tools/wav2sample.py` makes each a Paula sample at the rate
+  build.bat gives it. These ones are made by `tools/sfx.py` (run it only to make them again).
+  Volumes and channels are in `sfx_table` in `src/main.s`.
 - All of them are converted on every build (into `src/gen/`, not in git).
 
 The art now is placeholders made by a script.

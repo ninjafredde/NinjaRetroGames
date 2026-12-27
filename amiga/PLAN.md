@@ -109,6 +109,16 @@ the radio. Code in `wasteroids/`.
    chip memory) or orange (disk read failed) instead of handing back to Kickstart.
    **Step 4 done.** Next: NinjaGameStudio art (below), then step 5.
 5. **Sound.** Paula sound effects first (shot, boom, the captain's radio squelch), then a music player.
+   **5a done (27 Dec):** `../tools/wav2sample.py` (any WAV -> signed 8-bit at the rate whose
+   period is exact, `.i` with LEN/PER), `tools/sfx.py` synthesises shot/split/boom/crash/squelch
+   into `art/sounds/`. `play_sfx` queues (channel masks), `sound_frame` sets up after vblank,
+   `sound_start` turns DMA on after the frame's work (Paula needs the channel off for a sample
+   period), the channel then loops a silent word and is turned off when its frames are up
+   (`sfx_table` holds the frame count). Measured: normal autoplay 0 missed; stress
+   (TEST_ROCKS+AUTOPLAY) 2/128 at its busiest point in wave 9, 0 with `-DNO_SOUND` at the same
+   size: audio DMA's 4 slots a line cost the blitter ~2%. A small speed-up in drawing would win
+   it back. NGS side: a sound slot (NinjaCrew Sounds -> `art/sounds/<slot>.wav` by sync); the
+   converter stays here.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's
    memos between waves, an end screen.
