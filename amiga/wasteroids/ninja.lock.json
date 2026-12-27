@@ -1,8 +1,12 @@
 {
  "version": 1,
  "game": "wasteroids-amiga",
- "synced": "2026-12-27 12:07:50",
+ "synced": "2026-12-27 12:16:41",
  "files": {
+  "art/music/theme.mod": {
+   "version": "c35b2d54de04",
+   "item": "nms:music:wos-amiga-3"
+  },
   "art/title.iff": {
    "version": "2030d1a0c31f",
    "item": "ngs:picture:image"
