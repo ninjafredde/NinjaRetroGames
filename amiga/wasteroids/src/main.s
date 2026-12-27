@@ -111,6 +111,10 @@ NO_MUSIC        = 1
         include "gen/memos.i"           ; MEMO_COLS, MEMO_LINES, END_LINES: memos2bin.py
         include "gen/ending.i"          ; END_W, END_H, END_PLANES: the ending's picture
         include "gen/disk.i"            ; DISK_<file>_BLOCK, _BLOCKS: mkadf.py --layout
+        ifd     DEMO                    ; demo build (for videos): the autopilot aims at the rocks
+AUTOPLAY        = 1                     ; and keeps its ships, the title shows for 8 s
+TITLE_AUTO      = 1
+        endif
         ifd     AUTOPLAY                ; (test builds go straight into the game,
         ifnd    TITLE_AUTO              ; unless TITLE_AUTO: the title leaves by itself)
 NO_TITLE        = 1
@@ -804,7 +808,11 @@ frame_sound:
 
 title_wait:
         movem.l d0-d7/a0-a6,-(sp)
+        ifd     DEMO
+        move.w  #400,-(sp)
+        else
         move.w  #150,-(sp)              ; (TITLE_AUTO test build: 3 s, then on without fire;
+        endif
 .loop:  bsr     wait_vblank             ; on the stack: the sound routines use every register)
         bsr     sound_frame             ; the tune, as in the game's loop
         bsr     sound_start
@@ -1091,6 +1099,9 @@ read_joystick:
         move.w  JOY1DAT(a6),d0
         ifd     AUTOPLAY                ; test build: right held (bits 1 and 0, so not down)
         moveq   #3,d0
+        endif
+        ifd     DEMO
+        bsr     demo_stick
         endif
         move.w  dead(pc),d1
         beq.s   .live
@@ -2547,6 +2558,60 @@ rock_at:
         move.l  d1,ROCK_X(a0)
         rts
 
+        ifd     DEMO
+; Demo build: the stick for the nearest rock ahead of the nose, right and up or down to put the
+; gun on its middle, unless that would fly the ship into the ground. Out: d0 as JOY1DAT.
+demo_stick:
+        movem.l d1-d5/a0,-(sp)
+        lea     rocks(pc),a0
+        move.w  #VIS_W,d4               ; the nearest so far: its x
+        moveq   #-1,d5                  ; and its middle's y (none)
+        move.w  ship_x(pc),d3
+        add.w   #SHIP_W,d3              ; ahead of the nose
+        moveq   #MAX_ROCKS-1,d2
+.rock:  move.w  (a0),d1
+        cmp.w   #BIG,d1
+        beq.s   .big
+        cmp.w   #SMALL,d1
+        bne.s   .next
+        moveq   #SMALL_W/2,d1
+        bra.s   .size
+.big:   moveq   #BIG_W/2,d1
+.size:  move.w  ROCK_DX(a0),d0
+        cmp.w   d3,d0
+        blt.s   .next
+        cmp.w   d4,d0
+        bge.s   .next
+        move.w  d0,d4
+        move.w  ROCK_Y(a0),d5
+        asr.w   #3,d5
+        add.w   d1,d5
+.next:  lea     ROCK_SIZE(a0),a0
+        dbf     d2,.rock
+        move.w  #3,d1                   ; right
+        tst.w   d5
+        bmi.s   .done
+        sub.w   #SHIP_GUN_Y,d5          ; how far the ship is from putting its gun there
+        sub.w   ship_y(pc),d5
+        move.w  ship_y(pc),d3
+        cmp.w   #SHIP_CLIMB,d5
+        bgt.s   .down
+        cmp.w   #-SHIP_CLIMB,d5
+        bge.s   .done
+        subq.w  #8,d3                   ; up, if it's clear a little way up
+        bsr     ship_terrain
+        bne.s   .done
+        move.w  #$0103,d1
+        bra.s   .done
+.down:  addq.w  #8,d3
+        bsr     ship_terrain
+        bne.s   .done
+        moveq   #2,d1
+.done:  move.w  d1,d0
+        movem.l (sp)+,d1-d5/a0
+        rts
+        endif
+
 ; ---------------------------------------------------------------------------
 ; The ship against the terrain (pixel by pixel) and the rocks (squares a little smaller than
 ; their pictures). A hit and it explodes; DEAD_TIME later it comes back, safe from rocks for
@@ -2617,11 +2682,13 @@ check_ship:
         rts
 .hit:   lea     dead(pc),a0
         move.w  #DEAD_TIME,(a0)
+        ifnd    DEMO                    ; (the demo keeps its ships)
         lea     lives(pc),a0            ; a ship lost
         tst.w   (a0)
         beq.s   .lost
         subq.w  #1,(a0)
 .lost:
+        endif
         moveq   #SFX_CRASH,d0
         bsr     play_sfx
         moveq   #2,d5                   ; two bursts, along the ship

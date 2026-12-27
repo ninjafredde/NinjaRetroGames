@@ -9,6 +9,7 @@ rem   set KICKSTART=C:\roms\kick13.rom
 rem Test builds: set DEFS= any of these before build.bat (set DEFS= to go back):
 rem   -DTEST_ROCKS   rocks held on the ship's line of fire
 rem   -DAUTOPLAY     the game holds right and fire itself
+rem   -DDEMO         for videos: AUTOPLAY that aims at the rocks and keeps its ships, title 8 s
 rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
 rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too, unless -DTITLE_AUTO: it leaves after 3 s)
 rem   -DONE_LIFE     game over at the first crash
