@@ -173,6 +173,9 @@ LEVEL_SIZE      set DISK_SPACE_BLOCKS*512 ; ...as big as the biggest level file
         ifgt    DISK_BELT_BLOCKS*512-LEVEL_SIZE
 LEVEL_SIZE      set DISK_BELT_BLOCKS*512
         endif
+        ifgt    DISK_PLANET_BLOCKS*512-LEVEL_SIZE
+LEVEL_SIZE      set DISK_PLANET_BLOCKS*512
+        endif
 BSS_SIZE        = LEVEL_AT+LEVEL_SIZE   ; cleared memory after the program (see the end)
 
 ; A screen's bookkeeping (two of them, at scrs)
@@ -1419,7 +1422,12 @@ scroll_copper:                          ; a5 = the screen to show
         moveq   #0,d3
         move.w  lv+LV_BACK_PLANE_W(pc),d3
         moveq   #BANDS-1,d7
-.band:  move.w  d0,d1
+        moveq   #-1,d6                  ; (no band worked out yet)
+.band:  move.l  BAND_SPEED(a2),d1       ; its speed and start (BAND_X follows BAND_SPEED)
+        cmp.l   d1,d6
+        beq.s   .same                   ; as the band above's: the same place (a range, the belt)
+        move.l  d1,d6
+        move.w  d0,d1
         mulu    BAND_SPEED(a2),d1       ; its position: x * speed / 16, + where it starts
         lsr.l   #4,d1
         add.w   BAND_X(a2),d1
@@ -1428,16 +1436,15 @@ scroll_copper:                          ; a5 = the screen to show
         eor.w   #15,d2
         lsl.w   #4,d2                   ; back delay: BPLCON1 bits 4-7, the front's in 0-3
         or.w    d5,d2
-        move.w  d2,(a0)
+        move.w  d2,a3                   ; (kept for bands that share it)
         lsr.w   #4,d1                   ; its column, round the loop
         divu    d4,d1
         swap    d1
         add.w   d1,d1
-        move.l  BAND_LINE(a2),d2        ; its lines' address (level_setup)
-        add.w   d1,d2                   ; (no carry: a word add can't cross 64 KB here...)
-        bcc.s   .no_carry
-        add.l   #$10000,d2              ; (...except when it does)
-.no_carry:
+        move.w  d1,a1                   ; that column's bytes
+.same:  move.w  a3,(a0)                 ; BPLCON1
+        move.l  BAND_LINE(a2),d2        ; its lines' address (level_setup), at the column
+        add.l   a1,d2
         swap    d2
         move.w  d2,BB_PT-BB_CON1(a0)    ; BPL2PTH
         swap    d2
@@ -2691,7 +2698,8 @@ level_copper:
 ; waves; the last lasts for ever. A wave of another level loads that level into the level's
 ; memory (during the captain's memo, or while the title shows), and the game reads it from there.
 levels: dc.w    DISK_SPACE_BLOCK,DISK_SPACE_BLOCKS,2    ; 1: open space, waves 1-2
-        dc.w    DISK_BELT_BLOCK,DISK_BELT_BLOCKS,0      ; 2: the belt, wave 3 on
+        dc.w    DISK_BELT_BLOCK,DISK_BELT_BLOCKS,2      ; 2: the belt, waves 3-4
+        dc.w    DISK_PLANET_BLOCK,DISK_PLANET_BLOCKS,0  ; 3: over a planet, wave 5 on
 LEVEL_ENTRY     = 6                     ; first block, blocks, waves (0 = the rest)
 
 ; d1 = the level of wave d0 (from 0), a0 = its entry in levels.

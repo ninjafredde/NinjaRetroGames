@@ -50,10 +50,14 @@ python tools\map2bin.py art\levels\space\map.txt -o src\gen\space_map || exit /b
 python "%T%\png2bitmap.py" art\levels\space\stars.png -o src\gen\space_stars --sym BACK --planes 3 --repeat 352 || exit /b 1
 %VASM% -Isrc -o src\gen\level_space.bin src\levels\space.s || exit /b 1
 %VASM% -Isrc -o src\gen\level_belt.bin src\levels\belt.s || exit /b 1
+python "%T%\png2tiles.py" art\levels\planet\tiles.png -o src\gen\planet_tiles --planes 3 || exit /b 1
+python tools\map2bin.py art\levels\planet\map.txt -o src\gen\planet_map || exit /b 1
+python "%T%\png2bitmap.py" art\levels\planet\back.png -o src\gen\planet_back --sym BACK --planes 3 --repeat 352 || exit /b 1
+%VASM% -Isrc -o src\gen\level_planet.bin src\levels\planet.s || exit /b 1
 
 rem the data files on the disk, after the game: the game loads them itself (trackload.s)
 set DATA=--data TITLE=src\gen\title.bin --data MEMO=src\gen\memo.bin
-set DATA=%DATA% --data SPACE=src\gen\level_space.bin --data BELT=src\gen\level_belt.bin
+set DATA=%DATA% --data SPACE=src\gen\level_space.bin --data BELT=src\gen\level_belt.bin --data PLANET=src\gen\level_planet.bin
 python "%T%\mkadf.py" --layout src\gen\disk.i %DATA% || exit /b 1
 %VASM% -pic -o build\boot.bin src\boot.s || exit /b 1
 %VASM% -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1
