@@ -13,6 +13,8 @@ rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
 rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too, unless -DTITLE_AUTO: it leaves after 3 s)
 rem   -DONE_LIFE     game over at the first crash
 rem   -DSTART_WAVE=n  the game starts at wave n (its level loads at its memo)
+rem   -DTEST_END     the ending (after the last wave) shows first, before the game
+rem   -DWIN_AT=n     the ending comes after wave n instead of 8
 rem   -DSLOW_DOCK    the ship slides in and out of the Dilettante 16 times slower
 rem   -DNO_SOUND     silent (no effects, no tune);  -DNO_MUSIC  effects only
 rem   set MUSIC=name  plays art\music\name.mod (default theme: the theme slot, synced from the music studio; test tries each effect)
@@ -33,6 +35,7 @@ python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || ex
 python "%T%\png2bob.py" art\dilettante.png -o src\gen\dilettante --sym DIL --frame 160 || exit /b 1
 python "%T%\iff2bitmap.py" art\title.iff -o src\gen\title --sym TITLE --planes 5 || exit /b 1
 python "%T%\iff2bitmap.py" art\memo.iff -o src\gen\memo --sym MEMO --planes 5 --top 40 --lines 192 || exit /b 1
+python "%T%\iff2bitmap.py" art\ending.iff -o src\gen\ending --sym END --planes 5 --top 64 --lines 128 || exit /b 1
 python tools\memos2bin.py art\memos.txt art\font.txt -o src\gen\memos || exit /b 1
 if not defined MUSIC set MUSIC=theme
 copy /y art\music\%MUSIC%.mod src\gen\music.mod >nul || exit /b 1
@@ -57,7 +60,7 @@ python "%T%\png2bitmap.py" art\levels\planet\back.png -o src\gen\planet_back --s
 %VASM% -Isrc -o src\gen\level_planet.bin src\levels\planet.s || exit /b 1
 
 rem the data files on the disk, after the game: the game loads them itself (trackload.s)
-set DATA=--data TITLE=src\gen\title.bin --data MEMO=src\gen\memo.bin
+set DATA=--data TITLE=src\gen\title.bin --data MEMO=src\gen\memo.bin --data END=src\gen\ending.bin
 set DATA=%DATA% --data SPACE=src\gen\level_space.bin --data BELT=src\gen\level_belt.bin --data PLANET=src\gen\level_planet.bin
 python "%T%\mkadf.py" --layout src\gen\disk.i %DATA% || exit /b 1
 %VASM% -pic -o build\boot.bin src\boot.s || exit /b 1

@@ -108,7 +108,8 @@ NO_MUSIC        = 1
         include "gen/title.i"           ; TITLE_W, TITLE_H, TITLE_PLANES: iff2bitmap.py
         include "gen/dilettante.i"      ; DIL_W, DIL_H, DIL_WORDS, DIL_BYTES: png2bob.py
         include "gen/memo.i"            ; MEMO_W, MEMO_H, MEMO_PLANES: the memo's picture
-        include "gen/memos.i"           ; MEMO_COLS, MEMO_LINES: memos2bin.py
+        include "gen/memos.i"           ; MEMO_COLS, MEMO_LINES, END_LINES: memos2bin.py
+        include "gen/ending.i"          ; END_W, END_H, END_PLANES: the ending's picture
         include "gen/disk.i"            ; DISK_<file>_BLOCK, _BLOCKS: mkadf.py --layout
         ifd     AUTOPLAY                ; (test builds go straight into the game,
         ifnd    TITLE_AUTO              ; unless TITLE_AUTO: the title leaves by itself)
@@ -256,10 +257,12 @@ DK_BACK         = 5                     ; it comes in from behind, the ship in t
 DK_OUT          = 6                     ; the ship slides out
 DK_DROP         = 7                     ; the player flies; it falls back behind and is gone
 
-; The captain's memo: a picture (MEMO_H lines) and a text panel below it, its own copper list.
+; A picture page: a picture and a text panel below it typing out, its own copper list. The
+; captain's memo (MEMO_H lines of picture) and the ending (END_H: half the screen, a taller panel).
+; Both pictures come off the disk into screen 0's memory, and the panel is the memory after the
+; picture (nothing on that screen is needed while a picture shows).
 MEMO_ROW        = MEMO_W/8              ; bytes per line of a plane
-TEXT_H          = LINES-MEMO_H          ; the panel's lines
-TEXT_SIZE       = MEMO_ROW*TEXT_H       ; its one plane
+PIC_LINE        = MEMO_ROW*MEMO_PLANES  ; bytes per line of a picture, all planes
 TEXT_HEAD_Y     = 6                     ; the heading's top line in the panel
 TEXT_BODY_Y     = 20                    ; the text's first line...
 TEXT_GAP        = 10                    ; ...and from one line to the next
@@ -268,9 +271,24 @@ TEXT_HEAD       = $0fa2
 TEXT_INK        = $0ddc
 MEMO_TYPE       = 2                     ; frames per letter as it types out
 MEMO_WAIT       = 500                   ; frames it stays once typed, if fire isn't pressed
-        ifgt    TEXT_BODY_Y+(MEMO_LINES-2)*TEXT_GAP+8-TEXT_H
+        ifgt    TEXT_BODY_Y+(MEMO_LINES-2)*TEXT_GAP+8-(LINES-MEMO_H)
         fail    "the memo's lines don't fit in the panel"
         endif
+        ifgt    TEXT_BODY_Y+(END_LINES-2)*TEXT_GAP+8-(LINES-END_H)
+        fail    "the ending's lines don't fit in its panel"
+        endif
+        ifne    (END_W-MEMO_W)|(END_PLANES-MEMO_PLANES)
+        fail    "the ending's picture is drawn like the memo's: as wide, as many planes"
+        endif
+        ifd     WIN_AT                  ; test build: an earlier last wave (-DWIN_AT=1)
+WIN_WAVE        = WIN_AT
+        else
+WIN_WAVE        = 8                     ; the last wave: once it's cleared, the ending
+        endif
+PG_BLOCK        = 0                     ; a picture page (memo_page, end_page): .w its disk block,
+PG_BLOCKS       = 2                     ; .w blocks,
+PG_H            = 4                     ; .w lines of picture,
+PG_PAL          = 6                     ; .l its palette, from sfx_table (past a pc-relative reach)
 
         ifne    SHIP_W-32
         fail    "ship_terrain expects a 32 pixel wide ship (one long of mask per line)"
@@ -399,6 +417,9 @@ new_game:                               ; (game over comes back here, the title 
         ifnd    NO_TITLE
         bsr     title_wait              ; the theme plays over the title until fire
         endif
+        ifd     TEST_END                ; test build: the ending first
+        bsr     ending
+        endif
         bsr     game_back               ; (the title borrowed screen 0's memory)
         bsr     reset_game              ; (wave 1 comes after its pause: WAVE 1 shows)
         bsr     update_sprites
@@ -468,6 +489,8 @@ main_loop:
         PROBE   9
         bsr     run_wave
         PROBE   10
+        move.w  won(pc),d0              ; the ending has been: the title
+        bne     game_over
         move.w  over(pc),d0             ; GAME OVER on show: when its time is up, the title
         beq.s   .playing
         lea     over(pc),a0
@@ -594,6 +617,8 @@ wait_vblank:
 ; A new game: LIVES ships, no rocks or shots about, the wave count from 0 (next_wave makes it
 ; wave 1). The level's view stays where it was: the screens are already drawn there.
 reset_game:
+        lea     won(pc),a0
+        clr.w   (a0)
         lea     lives(pc),a0
         move.w  #LIVES,(a0)
         lea     over(pc),a0
@@ -722,8 +747,17 @@ pic_buffers:
         ifgt    DISK_TITLE_BLOCKS*512-SCREEN_STRIDE
         fail    "the title doesn't fit in a screen's memory"
         endif
-        ifgt    DISK_MEMO_BLOCKS*512-SCREEN_STRIDE
-        fail    "the memo's picture doesn't fit in a screen's memory"
+        ifgt    DISK_MEMO_BLOCKS*512-MEMO_H*PIC_LINE
+        fail    "the memo's picture file is longer than its picture: it would load over the panel"
+        endif
+        ifgt    DISK_END_BLOCKS*512-END_H*PIC_LINE
+        fail    "the ending's picture file is longer than its picture: it would load over the panel"
+        endif
+        ifgt    MEMO_H*PIC_LINE+(LINES-MEMO_H)*MEMO_ROW-SCREEN_STRIDE
+        fail    "the memo's picture and panel don't fit in a screen's memory"
+        endif
+        ifgt    END_H*PIC_LINE+(LINES-END_H)*MEMO_ROW-SCREEN_STRIDE
+        fail    "the ending's picture and panel don't fit in a screen's memory"
         endif
 
 ; Back to the game from a picture (the title, a memo) that borrowed screen 0's memory: screen 1
@@ -803,55 +837,8 @@ memo:
         move.w  (a2,d0.w),d0            ; its offset, 0 = none
         beq     .none
         lea     (a2,d0.w),a2
-        move.l  a2,MV_TEXT(a4)
-        clr.l   MV_ROW(a4)              ; row and column 0
-        move.w  #MEMO_TYPE,MV_TICK(a4)
-        move.w  #MEMO_WAIT,MV_WAIT(a4)
-        move.w  #-1,MV_FIRE(a4)         ; as if held: it has to be let go first
-        clr.l   MV_DONE(a4)             ; and MV_CLOSE
-
-        lea     memo_text(pc),a0        ; a clear panel
-        move.w  #TEXT_SIZE/4-1,d7
-.clear: clr.l   (a0)+
-        dbf     d7,.clear
-        bsr     pic_buffers             ; the picture's planes, interleaved, in screen memory
-        move.l  a0,d0
-        lea     memo_cop_planes+2(pc),a1
-        moveq   #MEMO_PLANES-1,d7
-.plane: swap    d0
-        move.w  d0,(a1)
-        swap    d0
-        move.w  d0,4(a1)
-        add.l   #MEMO_ROW,d0
-        addq.l  #8,a1
-        dbf     d7,.plane
-        lea     memo_text(pc),a0        ; the panel's one plane
-        move.l  a0,d0
-        lea     memo_cop_text+2(pc),a1
-        swap    d0
-        move.w  d0,(a1)
-        swap    d0
-        move.w  d0,4(a1)
-        lea     memo_cop_colours(pc),a1 ; black while it loads
-        bsr     black_colours
-        bsr     wait_vblank
-        bsr     sprites_off             ; no sprites over it
-        lea     memo_copper(pc),a0
-        move.l  a0,COP1LC(a6)
-        move.w  d0,COPJMP1(a6)
-        moveq   #SFX_SQUELCH,d0         ; the captain's channel opens
-        bsr     play_sfx
-        bsr     pic_buffers             ; the picture off the disk, the tune playing on
-        move.w  #DISK_MEMO_BLOCK,d0
-        move.w  #DISK_MEMO_BLOCKS,d1
-        bsr     load_blocks
-        ifd     LOAD_STATS              ; test build: the load's numbers as the memo's heading
-        bsr     load_stats
-        endif
-        lea     sfx_table(pc),a0
-        add.l   #memo_palette-sfx_table,a0
-        lea     memo_cop_colours(pc),a1
-        bsr     set_colours
+        lea     memo_page(pc),a3
+        bsr     page_open
 
         lea     memo_hook(pc),a0        ; the level, if it's another, while the text types out
         lea     tl_hook(pc),a1
@@ -882,6 +869,107 @@ memo:
         bsr     fill_screens
         move.w  #$8120,DMACON(a6)
         bra.s   .out
+
+; The ending, after the last wave: the crew at the coffee machine, their words typing out under
+; it, the tune playing on. Over when fire is pressed (or after a while); the title comes next.
+ending:
+        movem.l d0-d7/a0-a6,-(sp)
+        lea     sfx_table(pc),a2
+        add.l   #memos-sfx_table,a2
+        move.w  (a2),d0                 ; the ending's offset follows the waves'
+        addq.w  #1,d0
+        add.w   d0,d0
+        move.w  (a2,d0.w),d0
+        beq.s   .out                    ; (memos.txt has no @ end)
+        lea     (a2,d0.w),a2
+        lea     end_page(pc),a3
+        bsr     page_open
+.frame: move.w  memo_vars+MV_CLOSE(pc),d0
+        bne.s   .out
+        bsr     wait_vblank
+        bsr     memo_hook
+        bra.s   .frame
+.out:   movem.l (sp)+,d0-d7/a0-a6
+        rts
+
+; Put picture page a3 on show with text a2 (lines, each ended by a 0, one more 0 after the last)
+; to type out: the panel cleared, the copper list pointed and fitted to the picture's height,
+; the picture and its palette off the disk (the tune playing on).
+page_open:
+        lea     memo_vars(pc),a4
+        move.l  a2,MV_TEXT(a4)
+        clr.l   MV_ROW(a4)              ; row and column 0
+        move.w  #MEMO_TYPE,MV_TICK(a4)
+        move.w  #MEMO_WAIT,MV_WAIT(a4)
+        move.w  #-1,MV_FIRE(a4)         ; as if held: it has to be let go first
+        clr.l   MV_DONE(a4)             ; and MV_CLOSE
+        bsr     pic_buffers             ; the picture's planes, interleaved, in screen memory
+        move.w  PG_H(a3),d1
+        mulu    #PIC_LINE,d1
+        lea     (a0,d1.l),a1            ; the panel: right after it
+        move.l  a1,MV_PANEL(a4)
+        move.w  #LINES,d7               ; cleared: its lines x a plane's bytes, in longs
+        sub.w   PG_H(a3),d7
+        mulu    #MEMO_ROW/4,d7
+        subq.w  #1,d7
+.clear: clr.l   (a1)+
+        dbf     d7,.clear
+        move.l  a0,d0
+        lea     memo_cop_planes+2(pc),a1
+        moveq   #MEMO_PLANES-1,d7
+.plane: swap    d0
+        move.w  d0,(a1)
+        swap    d0
+        move.w  d0,4(a1)
+        add.l   #MEMO_ROW,d0
+        addq.l  #8,a1
+        dbf     d7,.plane
+        move.l  MV_PANEL(a4),d0         ; the panel's one plane
+        lea     memo_cop_text+2(pc),a1
+        swap    d0
+        move.w  d0,(a1)
+        swap    d0
+        move.w  d0,4(a1)
+        move.w  PG_H(a3),d0             ; the copper's waits, where this picture ends:
+        add.w   #FIRST_LINE-1,d0        ; its last line, at the end of it, one plane from there
+        lsl.w   #8,d0
+        move.b  #$df,d0
+        lea     memo_cop_split(pc),a1
+        move.w  d0,(a1)
+        move.w  PG_H(a3),d0             ; and the panel's ink, past the heading
+        add.w   #FIRST_LINE+TEXT_HEAD_Y+10,d0
+        lsl.w   #8,d0
+        move.b  #$07,d0
+        lea     memo_cop_head(pc),a1
+        move.w  d0,(a1)
+        lea     memo_cop_colours(pc),a1 ; black while it loads
+        bsr     black_colours
+        bsr     wait_vblank
+        bsr     sprites_off             ; no sprites over it
+        lea     memo_copper(pc),a0
+        move.l  a0,COP1LC(a6)
+        move.w  d0,COPJMP1(a6)
+        move.w  #$8380,DMACON(a6)       ; copper and bitplanes on (a page can come first: TEST_END)
+        moveq   #SFX_SQUELCH,d0         ; the channel opens
+        bsr     play_sfx
+        bsr     pic_buffers             ; the picture off the disk, the tune playing on
+        move.w  PG_BLOCK(a3),d0
+        move.w  PG_BLOCKS(a3),d1
+        bsr     load_blocks
+        ifd     LOAD_STATS              ; test build: the load's numbers as the memo's heading
+        bsr     load_stats
+        endif
+        lea     sfx_table(pc),a0
+        add.l   PG_PAL(a3),a0
+        lea     memo_cop_colours(pc),a1
+        bra     set_colours
+
+memo_page:
+        dc.w    DISK_MEMO_BLOCK,DISK_MEMO_BLOCKS,MEMO_H
+        dc.l    memo_palette-sfx_table
+end_page:
+        dc.w    DISK_END_BLOCK,DISK_END_BLOCKS,END_H
+        dc.l    end_palette-sfx_table
 
 ; A frame of the memo: the sound, then memo_tick. It is also tl_hook while a level loads.
 memo_hook:
@@ -974,7 +1062,7 @@ memo_letter:
         moveq   #TEXT_BODY_Y-TEXT_GAP,d2
         add.w   d1,d2
 .y:     mulu    #MEMO_ROW,d2
-        lea     memo_text(pc),a1
+        move.l  MV_PANEL(a4),a1
         adda.l  d2,a1
         move.w  MV_COL(a4),d1
         lea     1(a1,d1.w),a1           ; a margin of one letter
@@ -2258,7 +2346,13 @@ run_dock:
         bne.s   .count
         move.w  wv+WV_NUM(pc),d0
         addq.w  #1,d0
-        bsr     memo
+        cmp.w   #WIN_WAVE,d0
+        bls.s   .memo
+        bsr     ending                  ; the last wave cleared: the ending, then the title
+        lea     won(pc),a0
+        move.w  #1,(a0)
+        rts
+.memo:  bsr     memo
         lea     dil_x(pc),a2
         lea     dock_t(pc),a0
 .count: subq.w  #1,(a0)
@@ -3051,12 +3145,14 @@ MV_FIRE         = 12                    ; .w fire last frame: -1 held
 MV_DONE         = 14                    ; .w all typed
 MV_CLOSE        = 16                    ; .w (right after MV_DONE) it's over
 MV_WAVE         = 18                    ; .w the wave it's for
-memo_vars:      dcb.b   20,0
+MV_PANEL        = 20                    ; .l the text panel (after the picture, page_open)
+memo_vars:      dcb.b   24,0
         ifd     LOAD_STATS
 stats_text:     dc.b    "0000 0000 0000 MOTOR READS FRAMES",0,0
         even
         endif
 over:           dc.w    0               ; frames GAME OVER still shows, 0 = playing
+won:            dc.w    0               ; the last wave cleared, the ending seen: the title next
 wv:             dcb.b   WV_SIZE,0       ; the wave under way
 sfx_vars:                               ; the sound bookkeeping, at SV_... offsets
         dc.w    0                       ; SV_STARTED: channels set up this frame
@@ -3084,7 +3180,6 @@ shots:          dcb.b   SHOTS*SHOT_SIZE,0
 ; Colours are 12 bits, $0RGB, 16 steps per gun.
 ship_palette:   incbin  "gen/ship_pal.bin"
 title_palette:  incbin  "gen/title_pal.bin" ; iff2bitmap.py: art/title.iff
-memo_text:      dcb.b   TEXT_SIZE,0     ; the memo's text panel, one plane
         even
 
 ; Sprite lists (sprite DMA reads these, so they live in chip memory like everything here).
@@ -3246,6 +3341,7 @@ memo_cop_planes:
         dc.w    $00f0,0,$00f2,0         ; BPL5PTH/L
 memo_cop_colours:
         dcb.l   32,0                    ; COLOR00-31 (memo)
+memo_cop_split:                         ; (page_open fits these two waits to the picture)
         dc.w    ((FIRST_LINE+MEMO_H-1)<<8)|$df,$fffe ; the picture's last line, at its end:
         dc.w    $0100,$1200             ; one plane
         dc.w    $0108,0                 ; BPL1MOD: its lines follow each other
@@ -3253,11 +3349,15 @@ memo_cop_text:
         dc.w    $00e0,0,$00e2,0         ; BPL1PTH/L: the panel (memo)
         dc.w    $0180,TEXT_BG
         dc.w    $0182,TEXT_HEAD
+memo_cop_head:
         dc.w    ((FIRST_LINE+MEMO_H+TEXT_HEAD_Y+10)<<8)|$07,$fffe ; past the heading
         dc.w    $0182,TEXT_INK
         dc.w    $ffff,$fffe
         ifgt    FIRST_LINE+MEMO_H+TEXT_HEAD_Y+10-255
         fail    "the memo's copper waits need line 256 and on (the $ffdf wait)"
+        endif
+        ifgt    FIRST_LINE+END_H+TEXT_HEAD_Y+10-255
+        fail    "the ending's copper waits need line 256 and on (the $ffdf wait)"
         endif
 
 ; The samples and the tune are past a pc-relative address's reach: sfx_table's 32-bit offsets
@@ -3271,6 +3371,7 @@ dilettante:     incbin  "gen/dilettante.bin" ; png2bob.py: art/dilettante.png
 memos:          incbin  "gen/memos.bin" ; memos2bin.py: art/memos.txt
 memo_font:      incbin  "gen/memos_font.bin" ; art/font.txt
 memo_palette:   incbin  "gen/memo_pal.bin" ; iff2bitmap.py: art/memo.iff
+end_palette:    incbin  "gen/ending_pal.bin" ; art/ending.iff
 music:          incbin  "gen/music.mod"   ; art/music/*.mod (build.bat says which)
         even
 ; (the title, the memo's picture and the levels are on the disk: DISK_..., loaded as needed)

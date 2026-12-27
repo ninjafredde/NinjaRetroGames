@@ -10,12 +10,16 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 ## Now: step 7, levels
 The game has three levels, each a file on the disk that loads while the captain's memo types
 out: waves 1-2 in open space, 3-4 in the asteroid belt, and from wave 5 the big ones, low over a
-planet. Each level brings its own tiles, map, back picture, colours, sky and **bands**: the back
+planet. Clear wave 8 and the game ends where every Waste of Space story does: the crew at the
+coffee machine, their words typing out under the picture, then the title. Each level brings its
+own tiles, map, back picture, colours, sky and **bands**: the back
 is shown in 32 bands of 8 lines, each at its own speed. Open space has no terrain, only rocks in
 front of stars in bands from 1/16 to 8/16 of the front's speed. The planet has rolling ground
 in front, and behind it a dusk sky and three mountain ranges at 2/16, 4/16 and 6/16.
 
 ![Open space: stars at eight speeds](docs/space.png) ![Over the planet: three ranges behind the ground](docs/planet.png)
+
+![The ending: the crew at the coffee machine](docs/ending.png)
 
 Every frame fits in a fiftieth of a second, the busiest planet waves included: the game's
 logic takes about 30% of a frame, the drawing the rest of what's used, and the worst frame
@@ -71,6 +75,8 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
     `-DTITLE_AUTO`: it leaves by itself after 3 seconds)
   - `-DONE_LIFE` game over at the first crash
   - `-DSTART_WAVE=n` the game starts at wave n (its level loads at its memo), e.g. `-DSTART_WAVE=3`
+  - `-DTEST_END` the ending shows first, before the game
+  - `-DWIN_AT=n` the ending comes after wave n instead of 8 (`-DAUTOPLAY -DWIN_AT=1` plays to it)
   - `-DSLOW_DOCK` the ship slides in and out of the Dilettante 16 times slower, to watch it
   - `-DLOAD_STATS` the first memo's heading shows the loads so far: frames waiting for the motor,
     track reads, frames in all
@@ -120,11 +126,16 @@ build.bat converts the art, assembles each level file on its own (a header, then
 - `art/cutscenes/*.iff`: 320x256, 32-colour cutscene pictures from the studio (John in the
   cockpit and the hangar, the Dilettante). Not used by the game yet.
 - `art/memos.txt`: the captain's memos, one per wave, a heading and up to 4 lines of 38
-  characters (capitals, digits, `. , ! ? ' - :`). `tools/memos2bin.py` checks and converts them
-  with `art/font.txt`, an 8x8 font (the Game Boy game's).
+  characters (capitals, digits, `. , ! ? ' - :`), and the ending's words (`@ end`: a heading and
+  up to 10 lines). `tools/memos2bin.py` checks and converts them with `art/font.txt`, an 8x8 font
+  (the Game Boy game's).
 - `art/memo.iff`: the memo's picture, a 320x256 32-colour IFF of which lines 40-231 show (the
   text panel takes the bottom 64). For now the Dilettante cutscene picture, until there's one of
   Captain Josef on the bridge.
+- `art/ending.iff`: the ending's picture, a 320x256 32-colour IFF of which lines 64-191 show (the
+  top half of the screen; the words take the bottom half). John, Jimmie and Josef with their
+  coffee, a still from NinjaStudio's Stills, put on 32 colours by `../tools/img2amiga.py --mode
+  cluster --dither fs`.
 - `art/dilettante.png`: the Dilettante side on, facing right, 160x40 in the **tiles' palette**
   (it's a bob in the front playfield, like the rocks). A placeholder drawn by
   `tools/dilettante.py` until the studio draws it. The bay in its stern and the tube under its

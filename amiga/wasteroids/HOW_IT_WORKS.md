@@ -235,6 +235,23 @@ Game Boy game, turned into bytes by the same converter that checks every letter 
 
 ![The captain's memo, with the Dilettante standing in for Josef](docs/memo.png)
 
+### The ending
+
+Clear wave 8 and the Dilettante takes the ship aboard one last time. Instead of a memo, the crew
+meets at the coffee machine: John, Jimmie and Josef over the top half of the screen, their words
+typing out under it, and then the title. It's the memo screen again with two numbers changed:
+the picture is 128 lines instead of 192, so the panel below it is 128 lines and holds a heading
+and ten lines of talk. The two places in the copper list where the picture ends (switch to one
+plane, then the ink colour after the heading) are written by the game just before it shows a
+page, from the picture's height.
+
+The panel moved too. It used to be its own 2.5 KB in the game; now it is the memory straight
+after the picture, in the screen the picture borrows anyway (nothing on that screen matters
+while a picture is up). The game got 2 KB smaller with the ending in it. The half-size picture is
+also half the disk: 25 KB.
+
+![The ending](docs/ending.png)
+
 ![Wave 5](docs/wave.png)
 
 ## The time budget
@@ -524,8 +541,6 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **The ending:** win the last wave and the crew meets at the coffee machine: a picture of the
-  three of them over half the screen, their words typing out under it, like the memos.
-- **Step 6, the rest:** a picture of Josef for the memos, an end screen, the Dilettante drawn
+- **Step 6, the rest:** a picture of Josef for the memos, the Dilettante drawn
   by the studio, and Jimmie calling in when a ship is lost (a comms box over the game).
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

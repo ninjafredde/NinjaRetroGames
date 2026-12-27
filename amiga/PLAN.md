@@ -219,7 +219,14 @@ the radio. Code in `wasteroids/`.
    only draw tiles that differ from what the ring slot holds (SCR_RING per screen, reset by
    fill_ring). Rule added: tile 0 is empty. Wave 5/9 busiest frames 97-99% -> 60-85%, crash with
    all slots full ~96%; SHOW_LATE: 0 missed on waves 3, 5, 9.
-   Next: the ending (coffee machine picture, half screen, dialogue under it).
+   **7f the ending** (27 Dec): clear wave 8 (WIN_WAVE) and the Dilettante's last pause shows the
+   ending instead of a memo, then the title (won flag in the main loop -> game_over). The memo
+   screen became a picture page (page_open: memo_page / end_page = disk block, blocks, height,
+   palette); the copper's two waits are written from the picture's height; the text panel is
+   screen 0's memory after the picture, not a 2.5 KB buffer (game -2 KB). art/ending.iff: the
+   crew with their coffee (a NinjaStudio still, 320x128 of a 320x256 IFF, img2amiga cluster + fs);
+   memos.txt `@ end` (heading + 10 lines; memos2bin writes its offset after the waves'). Tests:
+   TEST_END, WIN_AT=n (AUTOPLAY WIN_AT=1 played memo, wave, dock, ending, new game twice).
 8. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 

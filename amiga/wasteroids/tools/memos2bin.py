@@ -6,10 +6,12 @@
     dc.w n                          memos for waves 1..n
     dc.w offset * n                 per wave, its memo's offset from the start of the file,
                                     0 = none
+    dc.w offset                     the ending's ("@ end": the page after the last wave), 0 = none
     then each memo: its lines as ASCII, each ended by a 0 byte, and one more 0 after the last
 <out>_font.bin: 64 glyphs, ASCII 32 (space) to 95 (_), 8 bytes each (a byte per line, the
     leftmost pixel in bit 7). Glyphs the font hasn't got are blank; the memos can't use them.
-<out>.i: MEMO_COLS (characters a line), MEMO_LINES (lines a memo) for the assembler.
+<out>.i: MEMO_COLS (characters a line), MEMO_LINES (lines a memo), END_LINES (the ending's) for the
+assembler. The first line of each is its heading.
 
 The font file: "@glyph <char>" (or "@glyph space"), then up to 8 rows of up to 8 characters,
 '3' = ink. Lowercase letters in the memos are written as capitals.
@@ -22,6 +24,7 @@ import sys
 
 MEMO_COLS = 38
 MEMO_LINES = 5
+END_LINES = 11                      # the ending's panel is taller: its picture is half the screen
 
 
 def read_font(path):
@@ -60,12 +63,18 @@ def read_memos(path, has):
         if line.startswith(";"):
             continue
         if line.startswith("@"):
-            try:
-                wave = int(line[1:])
-            except ValueError:
-                sys.exit(f"{path}:{n}: '@ <wave>' wanted")
-            if wave < 1 or wave in memos:
-                sys.exit(f"{path}:{n}: wave {wave} is below 1 or has a memo already")
+            name = line[1:].strip().lower()
+            if name == "end":
+                wave = "end"
+            else:
+                try:
+                    wave = int(name)
+                except ValueError:
+                    sys.exit(f"{path}:{n}: '@ <wave>' or '@ end' wanted")
+                if wave < 1:
+                    sys.exit(f"{path}:{n}: wave {wave} is below 1")
+            if wave in memos:
+                sys.exit(f"{path}:{n}: {wave} has a memo already")
             cur = memos[wave] = []
             continue
         if not line:
@@ -79,8 +88,9 @@ def read_memos(path, has):
         if bad:
             sys.exit(f"{path}:{n}: the font has no {' '.join(bad)}")
         cur.append(line)
-        if len(cur) > MEMO_LINES:
-            sys.exit(f"{path}:{n}: more than {MEMO_LINES} lines in the memo")
+        most = END_LINES if cur is memos.get("end") else MEMO_LINES
+        if len(cur) > most:
+            sys.exit(f"{path}:{n}: more than {most} lines in the memo")
     return memos
 
 
@@ -92,10 +102,10 @@ def main():
     a = ap.parse_args()
     has, font = read_font(a.font)
     memos = read_memos(a.memos, has)
-    count = max(memos, default=0)
-    head = 2 + 2 * count
+    count = max((w for w in memos if w != "end"), default=0)
+    head = 2 + 2 * count + 2
     body, offsets = bytearray(), []
-    for wave in range(1, count + 1):
+    for wave in [*range(1, count + 1), "end"]:
         if wave not in memos:
             offsets.append(0)
             continue
@@ -103,14 +113,15 @@ def main():
         for line in memos[wave]:
             body += line.encode("ascii") + b"\0"
         body += b"\0"
-    data = struct.pack(f">H{count}H", count, *offsets) + body
+    data = struct.pack(f">H{count + 1}H", count, *offsets) + body
     if len(data) & 1:
         data += b"\0"
     open(a.out + ".bin", "wb").write(data)
     open(a.out + "_font.bin", "wb").write(font)
     with open(a.out + ".i", "w") as f:
-        f.write(f"; memos2bin.py {a.memos}\nMEMO_COLS = {MEMO_COLS}\nMEMO_LINES = {MEMO_LINES}\n")
-    print(f"{a.out}.bin: {len(memos)} memos (waves 1-{count}), {len(data):,} bytes")
+        f.write(f"; memos2bin.py {a.memos}\nMEMO_COLS = {MEMO_COLS}\nMEMO_LINES = {MEMO_LINES}\nEND_LINES = {END_LINES}\n")
+    ending = " and the ending" if "end" in memos else ", no ending"
+    print(f"{a.out}.bin: {len(memos) - ('end' in memos)} memos (waves 1-{count}){ending}, {len(data):,} bytes")
 
 
 if __name__ == "__main__":
