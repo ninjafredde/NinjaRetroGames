@@ -52,6 +52,10 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
 - `art/title.iff`: the title picture, an IFF ILBM of 320x256 in 32 colours (5 planes), as
   Deluxe Paint or NinjaGameStudio's Amiga pictures save it. `../tools/iff2bitmap.py` unpacks it.
+  It also comes from NinjaGameStudio (my own studio, on my network): its Platform pictures
+  page makes the picture, the game's title slot picks it, and `python tools\ninja_sync.py`
+  (`--dry`: only say what it would do) brings it here. `ninja.json` names the game and the
+  studio; `ninja.lock.json` records what the sync put there, and it only ever overwrites those.
 - `art/ship.png`: Sparrow One facing right, 32x16, an indexed PNG of 16 colours (0 see-through).
   The build makes the left-facing copy and a collision mask. Keep it 32 wide: one attached
   sprite pair per 16 pixels, and the collision code reads one long per line. Its colours 9-11
