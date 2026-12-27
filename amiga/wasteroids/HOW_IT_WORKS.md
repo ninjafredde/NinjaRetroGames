@@ -249,10 +249,13 @@ writes MOD files from Python.
 
 Real tunes come from NinjaMusicStudio, the tracker where the C64 tunes are written: a song with
 the line `machine: amiga` exports as a `.mod` (its four tracks become Paula's four channels, its
-instruments short drawn samples, its chords arpeggios). The game's own tune, `art/music/wos.mod`, is
-the Waste of Space theme arranged that way (the style "amiga action"); `art/music/bearer.mod` is
-The Standard Bearer, the C64 demo tune: `set MUSIC=bearer` before `build.bat` plays it. Keep
-the tune and the bass on the first two tracks: the sound effects borrow channels 3 and 4.
+instruments short drawn samples, its chords arpeggios). The game's own tune, `art/music/theme.mod`, is
+the Waste of Space theme arranged that way (the style "amiga action"). It arrives through
+NinjaGameStudio: the game's `theme` slot names the song, and `tools/ninja_sync.py` fetches its
+latest `.mod` from the music studio, so a re-arranged theme is one sync and one build away.
+`art/music/bearer.mod` is The Standard Bearer, the C64 demo tune: `set MUSIC=bearer` before
+`build.bat` plays it. Keep the tune and the bass on the first two tracks: the sound effects
+borrow channels 3 and 4.
 
 Sound isn't quite free: while a channel plays, Paula takes 4 memory slots on every line that
 the blitter would otherwise use, about 2% of its time. In the stress test (rocks held in the

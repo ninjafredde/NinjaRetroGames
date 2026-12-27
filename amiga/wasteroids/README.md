@@ -56,6 +56,9 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   page makes the picture, the game's title slot picks it, and `python tools\ninja_sync.py`
   (`--dry`: only say what it would do) brings it here. `ninja.json` names the game and the
   studio; `ninja.lock.json` records what the sync put there, and it only ever overwrites those.
+- `art/music/theme.mod`: the tune, a ProTracker MOD. It comes from the game's `theme` slot in
+  NinjaGameStudio (a song from the music studio, `machine: amiga`) through the same sync.
+  Other `.mod` files in `art/music/` play with `set MUSIC=name` before `build.bat`.
 - `art/ship.png`: Sparrow One facing right, 32x16, an indexed PNG of 16 colours (0 see-through).
   The build makes the left-facing copy and a collision mask. Keep it 32 wide: one attached
   sprite pair per 16 pixels, and the collision code reads one long per line. Its colours 9-11

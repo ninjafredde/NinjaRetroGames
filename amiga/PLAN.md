@@ -140,7 +140,10 @@ the radio. Code in `wasteroids/`.
    **6a title** (27 Dec): the user's picture (John + Sparrow in the hangar, 320x256x32, IFF) as
    `art/title.iff` (the NGS amiga title slot's path) -> `tools/iff2bitmap.py` (new, any ILBM,
    ByteRun1) -> its own 5-plane copper list; the game sets up behind it, the theme
-   (`art/music/wos.mod`, the default now) plays from the title on, fire starts wave 1.
+   (`art/music/theme.mod`, the default now) plays from the title on, fire starts wave 1.
+   **NGS** (27 Dec): game `wasteroids-amiga`; `ninja.json` + `tools/ninja_sync.py`; slots `title`
+   (picture -> art/title.iff) and `theme` (music: a NinjaMusicStudio Amiga song, fetched from its
+   `/api/sync/mod/<song>` -> art/music/theme.mod).
    `-DNO_TITLE`, AUTOPLAY builds skip it.
 7. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
