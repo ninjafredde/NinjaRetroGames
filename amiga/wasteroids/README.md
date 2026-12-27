@@ -7,7 +7,13 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 
 ![Wave 5: rocks coming in, the Dilettante behind](docs/wave.png)
 
-## Now: step 6, the game around it
+## Now: step 7, levels
+The game has levels, each a file on the disk that loads while the captain's memo types out:
+waves 1-2 in open space (no terrain, only the rocks), then the asteroid belt from wave 3. Each
+level brings its own tiles, map, back picture, colours and sky. Next: stars in bands at different
+speeds behind open space, then a level over a planet.
+
+## Step 6, the game around it
 The game opens on the title picture with the theme playing; fire starts a game. The mothership
 *Dilettante* flies in and launches Sparrow One from the tube under its nose, then falls back
 behind. When a wave is cleared it comes back ahead, the ship lines up behind it and flies into
@@ -51,6 +57,7 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   - `-DNO_TITLE` straight into the game (AUTOPLAY builds skip the title too, unless
     `-DTITLE_AUTO`: it leaves by itself after 3 seconds)
   - `-DONE_LIFE` game over at the first crash
+  - `-DSTART_WAVE=n` the game starts at wave n (its level loads at its memo), e.g. `-DSTART_WAVE=3`
   - `-DSLOW_DOCK` the ship slides in and out of the Dilettante 16 times slower, to watch it
   - `-DLOAD_STATS` the first memo's heading shows the loads so far: frames waiting for the motor,
     track reads, frames in all
@@ -58,16 +65,24 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
 
-## Editing the level
-- `art/tiles.png`: the tiles, 16x16 each, side by side. An **indexed** PNG of 8 colours
-  (Photoshop: Image -> Mode -> Indexed Color). Colour 0 is see-through: the sky shows there.
-  The palette in the PNG is the game's palette (rounded to the Amiga's 16 steps per gun).
+## Editing the levels
+Each level is a source file, `src/levels/<level>.s`, and a folder of art, `art/levels/<level>/`.
+build.bat converts the art, assembles each level file on its own (a header, then the data:
+`src/level.i` says what's in it) and puts it on the disk. Which waves each level lasts is the
+`levels` table in `src/main.s`. Now: `space` (waves 1-2) and `belt` (wave 3 on).
+- `art/levels/belt/tiles.png`: the tiles, 16x16 each, side by side. An **indexed** PNG of 8
+  colours (Photoshop: Image -> Mode -> Indexed Color). Colour 0 is see-through: the sky shows
+  there. The palette in the PNG is the game's palette (rounded to the Amiga's 16 steps per gun).
+  The rocks and the Dilettante are drawn in these same colours, so keep them in a new level's.
   `../tools/png2tiles.py` turns it into bitplanes.
-- `art/map.txt`: 16 rows of characters, one per tile; the `tiles` line says which character is
-  which tile, in the PNG's order. Any width; the level loops. `tools/map2bin.py` reads it.
-- `art/back.png`: the back picture, 640x256, an indexed PNG of 8 colours; colour 0 is
+- `art/levels/<level>/map.txt`: 16 rows of characters, one per tile; the `tiles` line says which
+  character is which tile, in the PNG's order. 64 to 2047 columns; the level loops. Keep rows
+  8-9 clear: the Dilettante flies there. `tools/map2bin.py` reads it. Open space's is all empty.
+- `art/levels/belt/back.png`: the back picture, 640x256, an indexed PNG of 8 colours; colour 0 is
   see-through (the sky). It loops sideways, so its right edge should join its left.
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
+  Open space borrows it for now.
+- The sky (32 colours, 8 lines each, top to bottom) is in the level's `.s` file.
 - `art/title.iff`: the title picture, an IFF ILBM of 320x256 in 32 colours (5 planes), as
   Deluxe Paint or NinjaGameStudio's Amiga pictures save it. `../tools/iff2bitmap.py` unpacks it.
   It also comes from NinjaGameStudio (my own studio, on my network): its Platform pictures
@@ -123,10 +138,10 @@ The art now is placeholders made by a script.
 | 0-1 | the bootblock: `DOS`, a checksum, and the code Kickstart runs at power-on |
 | 2-... | the game, read straight off the disk by the bootblock (no file) |
 | 880-881 | an empty AmigaDOS volume called WASTEROIDS (root block + bitmap) |
-| 882-... | data the game loads itself later with `src/trackload.s`: the title, the memo's picture |
+| 882-... | data the game loads itself later with `src/trackload.s`: the title, the memo's picture, the levels |
 
 The game's last long (`dc.l BSS_SIZE`) says how much cleared memory it wants straight after
-itself (155 KB: two screens and the backgrounds saved under the rocks); the bootblock allocates
+itself (248 KB: two screens, the backgrounds saved under the rocks, and the level); the bootblock allocates
 it with the game, so the disk doesn't carry zeros.
 
 The data files are listed once in build.bat (`DATA`): `mkadf.py --layout` writes where they will

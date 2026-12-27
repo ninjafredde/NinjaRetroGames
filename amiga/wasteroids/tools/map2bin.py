@@ -1,4 +1,4 @@
-"""map2bin.py: art/map.txt -> the level map the game reads.
+"""map2bin.py: a level's map.txt (art/levels/<level>/map.txt) -> the map the game reads.
 
 map.txt: lines starting with ';' are comments. The line `tiles <chars>` names the tiles of
 tiles.png in order: the first character is tile 0, the next tile 1 and so on. Then 16 rows,
@@ -9,7 +9,7 @@ Output:
                 the game draws a whole column at a time as the screen scrolls.
     <out>.i     MAP_W = the number of columns, for the assembler.
 
-    python map2bin.py art/map.txt -o src/gen/map
+    python map2bin.py art/levels/belt/map.txt -o src/gen/belt_map
 """
 import argparse
 import sys

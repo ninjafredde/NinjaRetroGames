@@ -12,6 +12,7 @@ rem   -DAUTOPLAY     the game holds right and fire itself
 rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
 rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too, unless -DTITLE_AUTO: it leaves after 3 s)
 rem   -DONE_LIFE     game over at the first crash
+rem   -DSTART_WAVE=n  the game starts at wave n (its level loads at its memo)
 rem   -DSLOW_DOCK    the ship slides in and out of the Dilettante 16 times slower
 rem   -DNO_SOUND     silent (no effects, no tune);  -DNO_MUSIC  effects only
 rem   set MUSIC=name  plays art\music\name.mod (default theme: the theme slot, synced from the music studio; test tries each effect)
@@ -23,10 +24,7 @@ if not exist build mkdir build
 if not exist src\gen mkdir src\gen
 
 rem art -> data the game includes (src\gen, not in git)
-python "%T%\png2tiles.py" art\tiles.png -o src\gen\tiles --planes 3 || exit /b 1
-python tools\map2bin.py art\map.txt -o src\gen\map || exit /b 1
 python tools\waves2bin.py art\waves.txt -o src\gen\waves || exit /b 1
-python "%T%\png2bitmap.py" art\back.png -o src\gen\back --sym BACK --planes 3 --repeat 352 || exit /b 1
 python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --mirror --mask || exit /b 1
 python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1
 python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --frame 16 || exit /b 1
@@ -43,11 +41,21 @@ python "%T%\wav2sample.py" art\sounds\boom.wav -o src\gen\snd_boom --sym SND_BOO
 python "%T%\wav2sample.py" art\sounds\crash.wav -o src\gen\snd_crash --sym SND_CRASH --rate 7000 --normalise || exit /b 1
 python "%T%\wav2sample.py" art\sounds\squelch.wav -o src\gen\snd_squelch --sym SND_SQUELCH --rate 11025 --normalise || exit /b 1
 
+rem the levels (src\levels\*.s, art\levels\*): each assembled on its own into a file on the disk
+set VASM="%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin
+python "%T%\png2tiles.py" art\levels\belt\tiles.png -o src\gen\belt_tiles --planes 3 || exit /b 1
+python tools\map2bin.py art\levels\belt\map.txt -o src\gen\belt_map || exit /b 1
+python "%T%\png2bitmap.py" art\levels\belt\back.png -o src\gen\belt_back --sym BACK --planes 3 --repeat 352 || exit /b 1
+python tools\map2bin.py art\levels\space\map.txt -o src\gen\space_map || exit /b 1
+%VASM% -Isrc -o src\gen\level_space.bin src\levels\space.s || exit /b 1
+%VASM% -Isrc -o src\gen\level_belt.bin src\levels\belt.s || exit /b 1
+
 rem the data files on the disk, after the game: the game loads them itself (trackload.s)
 set DATA=--data TITLE=src\gen\title.bin --data MEMO=src\gen\memo.bin
+set DATA=%DATA% --data SPACE=src\gen\level_space.bin --data BELT=src\gen\level_belt.bin
 python "%T%\mkadf.py" --layout src\gen\disk.i %DATA% || exit /b 1
-"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
-"%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1
+%VASM% -pic -o build\boot.bin src\boot.s || exit /b 1
+%VASM% -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1
 python "%T%\mkadf.py" build\boot.bin build\game.bin -o build\wasteroids.adf %DATA% || exit /b 1
 
 if /i "%1"=="norun" exit /b 0

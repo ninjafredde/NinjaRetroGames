@@ -1,4 +1,4 @@
-; Wasteroids level map: 16 rows, one character per 16x16 tile. It loops: the right edge joins the left.
+; Wasteroids level 2, the asteroid belt: 16 rows, one character per 16x16 tile. It loops: the right edge joins the left.
 ; The tiles line names tiles.png's tiles in order, left to right.
 tiles .#^v/\ud=oc*
 ####################################################vvvvvvvvvvv#############################################vvvvvvvvv#########vv

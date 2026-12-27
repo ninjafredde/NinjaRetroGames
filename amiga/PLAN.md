@@ -178,7 +178,21 @@ the radio. Code in `wasteroids/`.
    screens are drawn again after): game.bin 254 KB -> 165 KB. Measured (`-DLOAD_STATS`): every
    track read once, ~13 frames a track (a turn is 10), ~0.4 s motor spin-up a load: ~18 KB/s.
    Faster later if needed: decode one track while the next is read.
-   Next: the level table, then level 1.
+   **7b level table** (27 Dec): a level is one file on the disk, `src/levels/<level>.s` assembled
+   on its own: a header of offsets (`src/level.i`: tiles, palette, map, back, back palette, sky,
+   map width, back columns, back line width), then the data. It loads into the level memory at
+   the end of the cleared memory (as big as the biggest level), and `level_setup` copies the header
+   into `lv` with the offsets made addresses; everything that used MAP_W, LEVEL_W, BACK_*,
+   `map(pc)`, `tiles(pc)`, `sky` reads `lv` now, and `level_copper` writes the colours, the sky and
+   the back's modulo. `levels` in main.s: block, blocks, waves each lasts (0 = the rest). The memo
+   loads the next wave's level while it types (the loader's hook is the memo's frame); the title
+   loads wave 1's. Level 1 `space` = an empty map + the belt's back for now; level 2 `belt`. The
+   belt's art moved to `art/levels/belt/`. game.bin 165 KB -> 67 KB, the cleared memory
+   155 -> 248 KB: the same 313 KB in all, more levels cost disk, not memory.
+   Found on the way: back from a picture, the screens were drawn again while one was on show, so
+   for a few frames old memory showed through (the track buffer, the last level). `game_back`
+   draws screen 1 first while the picture is still up, switches, then draws screen 0 out of sight.
+   Next: 7c, stars in copper bands behind open space (its back picture goes).
 8. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 

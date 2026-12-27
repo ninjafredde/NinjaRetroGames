@@ -358,6 +358,35 @@ OS, so the game has its own **trackloader** (`src/trackload.s`), as Amiga games 
 While it waits for the drive, the loader plays the next bit of the tune every frame, so the
 music doesn't stop for loading. Measured: about 18 KB a second, with each track read once.
 
+## Levels
+
+Waves 1 and 2 are in open space, wave 3 on in the asteroid belt. Each level is its own file on
+the disk with everything that makes it look the way it does: the tiles, the map, the back
+picture, their colours and the copper sky. Only one level is in memory at a time, so more levels
+cost disk space, not memory.
+
+A level file is made by the assembler, like the game, but on its own (`src/levels/belt.s`). It
+starts with a small table, the **header**, saying where in the file each part is and how wide the
+map and the back picture are (`src/level.i`). The game can't know in advance where the file will
+be in memory, so the header holds distances from the file's start. Once the file is loaded the
+game copies the header into its own table and adds the file's address to each distance. From
+then on, everything that used to say "the belt's map" says "the map in the table": drawing the
+columns, scrolling the back picture, wrapping the rocks round the loop, checking the ship
+against the terrain.
+
+When the next wave belongs to another level, it loads while the captain's memo is on show. The
+loader calls the memo every frame while it waits for the drive, so the text keeps typing out and
+the tune keeps playing: about 5 seconds for the belt (100 KB), hidden behind a memo you are
+reading anyway. The first level loads behind the title.
+
+Back from a picture, both screens have to be drawn again, which takes a few frames. Drawing the
+one on show would let you see old memory for a moment, so the game draws the hidden one first
+while the picture is still up, switches to it, and then draws the other out of sight.
+
+Open space is still a stand-in: an empty map, with the belt's back picture behind. Next it gets
+stars in bands, each band moving at its own speed (the copper changes the back's position line
+by line), which costs far less memory than a picture.
+
 ## How it's built
 
 ```
@@ -407,8 +436,7 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Levels:** open space with layers of stars, the belt, and a flight over a planet, each
-  loaded from the disk while the captain's memo shows.
+- **Levels:** stars in bands behind open space, then a flight over a planet.
 - **Step 6, the rest:** a picture of Josef for the memos, an end screen, the Dilettante drawn
   by the studio, and Jimmie calling in when a ship is lost (a comms box over the game).
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

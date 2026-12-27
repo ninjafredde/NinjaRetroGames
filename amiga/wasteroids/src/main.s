@@ -1,13 +1,14 @@
-; main.s: Wasteroids for the Amiga 500. Step 6: the title, three ships, GAME OVER, and the
-; Dilettante launching Sparrow One into each wave and taking it back aboard after.
+; main.s: Wasteroids for the Amiga 500. Step 7: levels, loaded off the disk as the game goes
+; (open space, then the asteroid belt), on top of step 6's title, three ships, GAME OVER, the
+; Dilettante launching Sparrow One into each wave and taking it back aboard, and the memos.
 ;
 ; The bootblock (boot.s) loaded this file into chip memory and jumped to its first byte,
 ; with BSS_SIZE bytes of cleared memory straight after it (the screens live there).
 ; From here on the OS is gone: we drive the custom chips ourselves.
 ;
-; What it shows: an asteroid belt of 16x16 tiles (art/tiles.png, art/map.txt) scrolling
+; What it shows: a level of 16x16 tiles (the belt's: art/levels/belt/tiles.png, map.txt) scrolling
 ; sideways, one pixel at a time, at 50 frames a second. Behind it a painted picture
-; (art/back.png: stars, distant rocks, the Dilettante far off) scrolls at a quarter of the speed,
+; (art/levels/belt/back.png: stars, distant rocks, the Dilettante far off) scrolls at a quarter of the speed,
 ; and behind both the copper sky from step 0 shows wherever the two are see-through.
 ; In front of it all flies Sparrow One (art/ship.png), made of hardware sprites.
 ; Joystick (port 2): left/right turns the ship that way and thrusts (with nothing held it
@@ -84,8 +85,7 @@
 ; The code is position independent: it may be loaded anywhere, so every address is taken
 ; relative to the program counter, like lea label(pc),a0 (vasm -pic checks it).
 
-        include "gen/map.i"             ; MAP_W, the level's width in columns
-        include "gen/back.i"            ; BACK_W, BACK_H, BACK_REPEAT: the back picture
+        include "level.i"               ; LV_...: what a level file holds (src/levels/*.s)
         include "gen/ship.i"            ; SHIP_W, SHIP_H, SHIP_SPRITES, SHIP_BYTES
         include "gen/rock_big.i"        ; BIG_W, BIG_H, BIG_FRAMES, BIG_WORDS, BIG_BYTES
         include "gen/rock_small.i"      ; SMALL_...
@@ -153,10 +153,6 @@ LINE_W          = PLANE_W*PLANES        ; bytes per display line, all planes
 FETCH           = 21*2                  ; bytes the DMA fetches per plane per line
 MODULO          = LINE_W-FETCH          ; bytes skipped after each fetch: to the next line's plane
 
-BACK_COLS       = BACK_W/16             ; the back picture's columns before it repeats
-BACK_PLANE_W    = (BACK_W+BACK_REPEAT)/8 ; bytes per plane per line: 124
-BACK_LINE_W     = BACK_PLANE_W*PLANES   ; bytes per line, all planes
-BACK_MODULO     = BACK_LINE_W-FETCH
 BACK_SHIFT      = 2                     ; the back moves at 1/4 of the front's speed (>> 2)
 
 SCREEN_SIZE     = LINE_W*LINES          ; 67,584 bytes
@@ -167,7 +163,12 @@ MAX_BOBS        = 12                    ; rocks and explosions on a screen at on
 SAVE_MAX        = BIG_WORDS*2*BIG_H*PLANES ; the background under the biggest bob
 DIL_SAVE        = DIL_WORDS*2*DIL_H*PLANES ; ... and under the Dilettante
 SAVES_SIZE      = MAX_BOBS*SAVE_MAX+DIL_SAVE
-BSS_SIZE        = 2*SCREEN_STRIDE+2*SAVES_SIZE ; cleared memory after the program (see the end)
+LEVEL_AT        = 2*SCREEN_STRIDE+2*SAVES_SIZE ; the level's memory: after the screens and saves
+LEVEL_SIZE      set DISK_SPACE_BLOCKS*512 ; ...as big as the biggest level file
+        ifgt    DISK_BELT_BLOCKS*512-LEVEL_SIZE
+LEVEL_SIZE      set DISK_BELT_BLOCKS*512
+        endif
+BSS_SIZE        = LEVEL_AT+LEVEL_SIZE   ; cleared memory after the program (see the end)
 
 ; A screen's bookkeeping (two of them, at scrs)
 SCR_BASE        = 0                     ; .l its memory
@@ -262,8 +263,6 @@ MEMO_WAIT       = 500                   ; frames it stays once typed, if fire is
         ifne    SHIP_W-32
         fail    "ship_terrain expects a 32 pixel wide ship (one long of mask per line)"
         endif
-LEVEL_W         = MAP_W*16              ; the level's width in pixels: it loops
-
 SPEED_MAX       = 6*8                   ; speeds are in 1/8 pixel per frame: 6 pixels
 START_X         = $10000                ; far from 0, so the view can go left as well
 
@@ -346,13 +345,9 @@ start:
         dbf     d0,.vec
         endif
 
-        lea     start(pc),a0            ; where the far-off parts are: the start + a fixed
-        move.l  a0,d0                   ; distance (label - start is a plain number, so the
-        add.l   #back-start,d0          ; code stays position independent)
-        lea     back_at(pc),a1
-        move.l  d0,(a1)
-        move.l  a0,d0
-        add.l   #bss_start-start,d0           ; the cleared memory: 2 screens, then 2 save areas
+        lea     start(pc),a0            ; the cleared memory after the program: 2 screens,
+        move.l  a0,d0                   ; then 2 save areas, then the level (the start + a
+        add.l   #bss_start-start,d0     ; fixed distance: the code stays position independent)
         lea     scrs(pc),a5
         move.l  d0,d1
         add.l   #SCREEN_PAD,d1
@@ -372,8 +367,7 @@ start:
         bsr     build_copper
         move.l  #START_X*8,d0           ; the view's position, in 1/8 pixels
         lea     view_x(pc),a0
-        move.l  d0,(a0)
-        bsr     set_view_lx
+        move.l  d0,(a0)                 ; (view_lx: once a level is in, level_setup)
         ifnd    NO_MUSIC
         lea     sfx_table(pc),a0        ; the tune starts with the game (it's past the
         add.l   #music-sfx_table,a0     ; reach of a pc-relative address)
@@ -383,16 +377,16 @@ start:
         lea     tl_hook(pc),a1
         move.l  a0,(a1)
 new_game:                               ; (game over comes back here, the title on show)
+        ifd     NO_TITLE
+        move.w  #$0100,DMACON(a6)       ; (no title: no picture while the level loads)
+        endif
+        moveq   #1,d0                   ; wave 1's level, loading while the title shows
+        bsr     need_level
         ifnd    NO_TITLE
         bsr     title_wait              ; the theme plays over the title until fire
         endif
-        bsr     fill_screens            ; (the title borrowed their memory)
+        bsr     game_back               ; (the title borrowed screen 0's memory)
         bsr     reset_game              ; (wave 1 comes after its pause: WAVE 1 shows)
-        bsr     show_screen
-
-        lea     copper(pc),a0
-        move.l  a0,COP1LC(a6)
-        move.w  d0,COPJMP1(a6)
         bsr     update_sprites
         move.w  #$87e0,DMACON(a6)       ; SET + DMAEN (master) + BPLEN (bitplanes) + COPEN (copper)
                                         ; + BLTEN (blitter) + SPREN (sprites) + BLTPRI (the
@@ -551,6 +545,10 @@ reset_game:
         moveq   #WV_SIZE/2-1,d0
 .wave:  clr.w   (a0)+
         dbf     d0,.wave
+        ifd     START_WAVE              ; (test build: the game starts at this wave)
+        lea     wv(pc),a0
+        move.w  #START_WAVE-1,WV_NUM(a0)
+        endif
         lea     dock(pc),a0             ; wave 1: WAVE 1, then the Dilettante launches the ship
         move.w  #DK_PAUSE,(a0)
         lea     dock_t(pc),a0
@@ -561,12 +559,7 @@ reset_game:
 ; their last lines over it), the theme from the top, and a new game when fire is pressed.
 game_over:
         ifnd    NO_TITLE
-        move.w  #$0020,DMACON(a6)       ; sprite DMA off
-        moveq   #7,d0
-        lea     SPR0CTL(a6),a0
-.spr:   clr.w   (a0)
-        addq.l  #8,a0
-        dbf     d0,.spr
+        bsr     sprites_off
         bsr     title_show
         ifnd    NO_MUSIC
         lea     sfx_table(pc),a0
@@ -575,6 +568,16 @@ game_over:
         endif
         endif
         bra     new_game
+
+; Sprite DMA off, and all 8 sprites off: they'd keep showing their last data.
+sprites_off:
+        move.w  #$0020,DMACON(a6)
+        moveq   #7,d0
+        lea     SPR0CTL(a6),a0
+.spr:   clr.w   (a0)
+        addq.l  #8,a0
+        dbf     d0,.spr
+        rts
 
 ; ---------------------------------------------------------------------------
 ; The title: a 32-colour picture (art/title.iff, 5 planes) with a copper list of its own. It goes
@@ -644,6 +647,30 @@ pic_buffers:
         fail    "the memo's picture doesn't fit in a screen's memory"
         endif
 
+; Back to the game from a picture (the title, a memo) that borrowed screen 0's memory: screen 1
+; is drawn first while the picture is still on show, then the game's copper list goes on showing
+; it, and screen 0 is drawn out of sight. (Drawn while on show, the old memory would show
+; through for the few frames it takes.)
+game_back:
+        movem.l d0-d7/a0-a5,-(sp)
+        lea     scrs+SCR_SIZE(pc),a5
+        clr.w   SCR_COUNT(a5)
+        bsr     fill_ring
+        WAITBLIT
+        lea     drawn(pc),a0            ; screen 1 drawn last: on show next
+        move.w  #1,(a0)
+        bsr     show_screen             ; its pointers in the copper list
+        bsr     wait_vblank
+        lea     copper(pc),a0
+        move.l  a0,COP1LC(a6)
+        move.w  d0,COPJMP1(a6)
+        lea     scrs(pc),a5
+        clr.w   SCR_COUNT(a5)
+        bsr     fill_ring
+        WAITBLIT
+        movem.l (sp)+,d0-d7/a0-a5
+        rts
+
 ; Both screens drawn again from the map at the view, no rocks on them.
 fill_screens:
         movem.l d0-d7/a0-a5,-(sp)
@@ -684,10 +711,12 @@ title_wait:
 ; with a text panel below, the copper's own list like the title's. The lines type out; fire
 ; shows them all, fire again (or MEMO_WAIT frames) and the game comes back as it was. The tune
 ; plays on. A press counts only once fire has been let go, so a held fire can't skip it.
+; If the wave is in another level, that level loads while the memo types out.
 memo:
         movem.l d0-d7/a0-a6,-(sp)
+        lea     memo_vars(pc),a4
+        move.w  d0,MV_WAVE(a4)
         lea     sfx_table(pc),a2        ; the memos are past a pc-relative address's reach
-        move.l  a2,a3
         add.l   #memos-sfx_table,a2
         cmp.w   (a2),d0                 ; waves 1..count
         bhi     .none
@@ -695,13 +724,12 @@ memo:
         move.w  (a2,d0.w),d0            ; its offset, 0 = none
         beq     .none
         lea     (a2,d0.w),a2
-        lea     memo_vars(pc),a4
         move.l  a2,MV_TEXT(a4)
         clr.l   MV_ROW(a4)              ; row and column 0
         move.w  #MEMO_TYPE,MV_TICK(a4)
         move.w  #MEMO_WAIT,MV_WAIT(a4)
         move.w  #-1,MV_FIRE(a4)         ; as if held: it has to be let go first
-        clr.w   MV_DONE(a4)
+        clr.l   MV_DONE(a4)             ; and MV_CLOSE
 
         lea     memo_text(pc),a0        ; a clear panel
         move.w  #TEXT_SIZE/4-1,d7
@@ -728,12 +756,7 @@ memo:
         lea     memo_cop_colours(pc),a1 ; black while it loads
         bsr     black_colours
         bsr     wait_vblank
-        move.w  #$0020,DMACON(a6)       ; no sprites over it
-        moveq   #7,d0
-        lea     SPR0CTL(a6),a0
-.spr:   clr.w   (a0)
-        addq.l  #8,a0
-        dbf     d0,.spr
+        bsr     sprites_off             ; no sprites over it
         lea     memo_copper(pc),a0
         move.l  a0,COP1LC(a6)
         move.w  d0,COPJMP1(a6)
@@ -744,6 +767,88 @@ memo:
         move.w  #DISK_MEMO_BLOCKS,d1
         bsr     load_blocks
         ifd     LOAD_STATS              ; test build: the load's numbers as the memo's heading
+        bsr     load_stats
+        endif
+        lea     sfx_table(pc),a0
+        add.l   #memo_palette-sfx_table,a0
+        lea     memo_cop_colours(pc),a1
+        bsr     set_colours
+
+        lea     memo_hook(pc),a0        ; the level, if it's another, while the text types out
+        lea     tl_hook(pc),a1
+        move.l  a0,(a1)
+        move.w  memo_vars+MV_WAVE(pc),d0
+        bsr     need_level
+        lea     frame_sound(pc),a0
+        lea     tl_hook(pc),a1
+        move.l  a0,(a1)
+.frame: move.w  memo_vars+MV_CLOSE(pc),d0 ; then on until it's over
+        bne.s   .close
+        bsr     wait_vblank
+        bsr     memo_hook
+        bra.s   .frame
+.close: bsr     game_back               ; the game again (the picture borrowed screen 0)
+        move.w  #$8020,DMACON(a6)       ; sprites on
+.out:   movem.l (sp)+,d0-d7/a0-a6
+        rts
+
+.none:  move.w  MV_WAVE(a4),d0          ; no memo: if the level changes, it loads with no
+        bsr     level_of                ; picture on show, only the sky
+        cmp.w   level_on(pc),d1
+        beq.s   .out
+        move.w  #$0100,DMACON(a6)       ; bitplanes off
+        bsr     sprites_off
+        move.w  MV_WAVE(a4),d0
+        bsr     need_level
+        bsr     fill_screens
+        move.w  #$8120,DMACON(a6)
+        bra.s   .out
+
+; A frame of the memo: the sound, then memo_tick. It is also tl_hook while a level loads.
+memo_hook:
+        bsr     frame_sound
+; Fire (pressed just now?), the next letter when it's time, the wait once all are typed.
+; MV_CLOSE once it's over.
+memo_tick:
+        lea     memo_vars(pc),a4
+        moveq   #0,d1                   ; d1 = 1: fire pressed just now
+        btst    #7,CIAA_PRA
+        seq     d0                      ; $ff = held
+        ext.w   d0
+        tst.w   MV_FIRE(a4)
+        bne.s   .was
+        tst.w   d0
+        beq.s   .was
+        moveq   #1,d1
+.was:   move.w  d0,MV_FIRE(a4)
+        tst.w   MV_DONE(a4)
+        bne.s   .typed
+        tst.w   d1
+        bne.s   .all
+        subq.w  #1,MV_TICK(a4)
+        bne.s   .out
+        move.w  #MEMO_TYPE,MV_TICK(a4)
+        bra     memo_letter
+.all:   bsr     memo_letter             ; fire: the rest at once
+        tst.w   MV_DONE(a4)
+        beq.s   .all
+.out:   rts
+.typed: tst.w   MV_CLOSE(a4)
+        bne.s   .out
+        tst.w   d1                      ; typed: fire, or wait, and it's over
+        bne.s   .close
+        ifd     AUTOPLAY                ; (test build: 2 s)
+        cmp.w   #MEMO_WAIT-100,MV_WAIT(a4)
+        bls.s   .close
+        endif
+        subq.w  #1,MV_WAIT(a4)
+        bne.s   .out
+.close: move.w  #1,MV_CLOSE(a4)
+        rts
+
+        ifd     LOAD_STATS
+; Test build: the last load's numbers (tl_stats) become the memo's text.
+load_stats:
         lea     tl_stats(pc),a0
         lea     stats_text(pc),a1
         moveq   #3-1,d6
@@ -764,55 +869,8 @@ memo:
         lea     memo_vars(pc),a4
         lea     stats_text(pc),a0
         move.l  a0,MV_TEXT(a4)
-        endif
-        lea     sfx_table(pc),a0
-        add.l   #memo_palette-sfx_table,a0
-        lea     memo_cop_colours(pc),a1
-        bsr     set_colours
-
-.frame: bsr     wait_vblank             ; (the sound routines use every register: what lasts
-        bsr     sound_frame             ; from frame to frame is in memo_vars)
-        bsr     sound_start
-        lea     memo_vars(pc),a4
-        moveq   #0,d1                   ; d1 = 1: fire pressed just now
-        btst    #7,CIAA_PRA
-        seq     d0                      ; $ff = held
-        ext.w   d0
-        tst.w   MV_FIRE(a4)
-        bne.s   .was
-        tst.w   d0
-        beq.s   .was
-        moveq   #1,d1
-.was:   move.w  d0,MV_FIRE(a4)
-        tst.w   MV_DONE(a4)
-        bne.s   .typed
-        tst.w   d1
-        bne.s   .all
-        subq.w  #1,MV_TICK(a4)
-        bne.s   .frame
-        move.w  #MEMO_TYPE,MV_TICK(a4)
-        bsr.s   memo_letter
-        bra.s   .frame
-.all:   bsr.s   memo_letter             ; fire: the rest at once
-        tst.w   MV_DONE(a4)
-        beq.s   .all
-        bra.s   .frame
-.typed: tst.w   d1                      ; typed: fire, or wait, and it's over
-        bne.s   .close
-        ifd     AUTOPLAY                ; (test build: 2 s)
-        cmp.w   #MEMO_WAIT-100,MV_WAIT(a4)
-        bls.s   .close
-        endif
-        subq.w  #1,MV_WAIT(a4)
-        bne.s   .frame
-.close: bsr     wait_vblank             ; the game again, at the top of a frame
-        lea     copper(pc),a0
-        move.l  a0,COP1LC(a6)
-        move.w  d0,COPJMP1(a6)
-        move.w  #$8020,DMACON(a6)       ; sprites on
-        bsr     fill_screens            ; (the picture borrowed their memory)
-.none:  movem.l (sp)+,d0-d7/a0-a6
         rts
+        endif
 
 ; The memo's next letter (a4 = memo_vars) into the panel. At a line's end, the next line; after
 ; the last line, MV_DONE.
@@ -1350,13 +1408,14 @@ scroll_copper:                          ; a5 = the screen to show
         lsl.w   #4,d2                   ; back delay: BPLCON1 bits 4-7
         or.w    d2,d5
         lsr.l   #4,d0
-        divu    #BACK_COLS,d0
+        divu    lv+LV_BACK_COLS(pc),d0
         swap    d0
         add.w   d0,d0
-        move.l  back_at(pc),a1
+        move.l  lv+LV_BACK(pc),a1
         adda.w  d0,a1
         lea     cop_planes+8+2(pc),a0   ; BPL2PT
-        move.l  #BACK_PLANE_W,d3
+        moveq   #0,d3
+        move.w  lv+LV_BACK_PLANE_W(pc),d3
         bsr.s   .pointers
 
         lea     cop_scroll+2(pc),a0
@@ -1414,12 +1473,12 @@ draw_column:
         add.w   d1,d1
         move.l  SCR_BASE(a5),a1
         adda.w  d1,a1                   ; the column's top line, plane 0, first copy
-        divu    #MAP_W,d0
-        swap    d0                      ; the level loops: map column = column mod MAP_W
+        divu    lv+LV_MAP_W(pc),d0
+        swap    d0                      ; the level loops: map column = column mod its width
         lsl.w   #4,d0                   ; 16 bytes a map column
-        lea     map(pc),a2
+        move.l  lv+LV_MAP(pc),a2
         adda.w  d0,a2
-        lea     tiles(pc),a3
+        move.l  lv+LV_TILES(pc),a3
         WAITBLIT
         move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy
         move.l  #-1,BLTAFWM(a6)
@@ -1652,13 +1711,16 @@ rock_dx:
         move.l  ROCK_X(a0),d0
         lsr.l   #3,d0
         sub.w   d1,d0
-        cmp.w   #LEVEL_W/2,d0
+        move.w  lv+LV_LEVEL_W(pc),d1
+        asr.w   #1,d1                   ; half the level
+        cmp.w   d1,d0
         blt.s   .not_far
-        sub.w   #LEVEL_W,d0
+        sub.w   lv+LV_LEVEL_W(pc),d0
 .not_far:
-        cmp.w   #-LEVEL_W/2,d0
+        neg.w   d1
+        cmp.w   d1,d0
         bge.s   .done
-        add.w   #LEVEL_W,d0
+        add.w   lv+LV_LEVEL_W(pc),d0
 .done:  rts
 
 ; ---------------------------------------------------------------------------
@@ -1675,14 +1737,17 @@ move_rocks:
         cmp.w   #BOOM_FRAMES*BOOM_TICKS,ROCK_T(a0)
         blo     .next
         bra     .free
-.fly:   move.w  ROCK_VX(a0),d0
+.fly:   moveq   #0,d1                   ; the level's width, 1/8 pixels
+        move.w  lv+LV_LEVEL_W(pc),d1
+        lsl.l   #3,d1
+        move.w  ROCK_VX(a0),d0
         ext.l   d0
         add.l   ROCK_X(a0),d0
         bpl.s   .x_low
-        add.l   #LEVEL_W*8,d0
-.x_low: cmp.l   #LEVEL_W*8,d0
+        add.l   d1,d0
+.x_low: cmp.l   d1,d0
         blt.s   .x_ok
-        sub.l   #LEVEL_W*8,d0
+        sub.l   d1,d0
 .x_ok:  move.l  d0,ROCK_X(a0)
         move.w  ROCK_Y(a0),d0
         add.w   ROCK_VY(a0),d0
@@ -2089,12 +2154,12 @@ spawn_big:
         endif
         rts
 
-; view_lx = the view's place in the level, 0 to LEVEL_W-1 pixels: once each time it moves,
+; view_lx = the view's place in the level, 0 to its width-1 pixels: once each time it moves,
 ; rather than a division for every rock.
 set_view_lx:
         move.l  view_x(pc),d1
         lsr.l   #3,d1
-        divu    #LEVEL_W,d1
+        divu    lv+LV_LEVEL_W(pc),d1
         swap    d1
         lea     view_lx(pc),a1
         move.w  d1,(a1)
@@ -2105,11 +2170,14 @@ rock_at:
         move.w  view_lx(pc),d1          ; the view's place in the level
         add.w   d3,d1
         ext.l   d1
+        moveq   #0,d2
+        move.w  lv+LV_LEVEL_W(pc),d2
+        tst.l   d1
         bpl.s   .x_low
-        add.l   #LEVEL_W,d1
-.x_low: cmp.l   #LEVEL_W,d1
+        add.l   d2,d1
+.x_low: cmp.l   d2,d1
         blt.s   .x_ok
-        sub.l   #LEVEL_W,d1
+        sub.l   d2,d1
 .x_ok:  lsl.l   #3,d1
         move.l  d1,ROCK_X(a0)
         rts
@@ -2245,10 +2313,10 @@ ship_terrain:
         moveq   #15,d6
         and.w   d5,d6                   ; its pixel in its column: the shift
         lsr.l   #4,d5
-        divu    #MAP_W,d5
+        divu    lv+LV_MAP_W(pc),d5
         clr.w   d5
         swap    d5                      ; its map column (the level loops)
-        lea     map(pc),a2
+        move.l  lv+LV_MAP(pc),a2
         move.w  d5,d0
         lsl.w   #4,d0                   ; 16 bytes a map column
         lea     (a2,d0.w),a1
@@ -2256,7 +2324,7 @@ ship_terrain:
         lea     (a2,d0.w),a3
         bsr.s   .next_col
         lea     (a2,d0.w),a4
-        lea     tiles(pc),a2
+        move.l  lv+LV_TILES(pc),a2
         moveq   #SHIP_H-1,d7
 .line:  move.l  (a0)+,d5                ; the ship's pixels on this line
         beq.s   .next
@@ -2292,7 +2360,7 @@ ship_terrain:
 
 .next_col:                              ; d0 = the next map column's offset, round the loop
         addq.w  #1,d5
-        cmp.w   #MAP_W,d5
+        cmp.w   lv+LV_MAP_W(pc),d5
         blo.s   .col_ok
         moveq   #0,d5
 .col_ok:
@@ -2484,24 +2552,14 @@ random:
         rts
 
 ; ---------------------------------------------------------------------------
-; The copper list: the display set-up (fixed, below), the tile colours, then for each display
-; line a WAIT and a COLOR00 for the sky behind the tiles (as in step 0).
+; The copper list: the display set-up (fixed, below), the colours, then for each display line a
+; WAIT and a COLOR00 for the sky behind the tiles (as in step 0). The level's part (its colours,
+; its sky, the back's modulo) level_copper fills in.
 ; Each line: a spare instruction (a no-op, or the "end of line 255" wait), WAIT, MOVE COLOR00.
 COP_LINE        = 12
+COP_SKY         = 10                    ; a line's COLOR00 value
 
 build_copper:
-        lea     tile_palette+2(pc),a0   ; front colours 1-7 (0 is see-through)
-        lea     cop_colours+2(pc),a1
-        moveq   #7-1,d7
-.col:   move.w  (a0)+,(a1)
-        addq.l  #4,a1
-        dbf     d7,.col
-        lea     back_palette+2(pc),a0   ; back colours 9-15 (8 is see-through)
-        lea     cop_back_colours+2(pc),a1
-        moveq   #7-1,d7
-.bcol:  move.w  (a0)+,(a1)
-        addq.l  #4,a1
-        dbf     d7,.bcol
         lea     ship_palette+2(pc),a0   ; sprite colours 17-31
         lea     cop_sprite_colours+2(pc),a1
         moveq   #15-1,d7
@@ -2510,9 +2568,7 @@ build_copper:
         dbf     d7,.scol
 
         lea     cop_lines(pc),a0
-        lea     sky(pc),a1
         move.w  #FIRST_LINE,d0
-        moveq   #0,d2                   ; display line 0-255
         move.w  #LINES-1,d7
 .line:  cmp.w   #$100,d0
         bne.s   .spare
@@ -2524,21 +2580,111 @@ build_copper:
         or.w    #$07,d1
         move.w  d1,(a0)+
         move.w  #$fffe,(a0)+
-        move.w  #$0180,(a0)+            ; COLOR00 = the sky, 8 lines per colour
-        move.w  d2,d1
-        lsr.w   #3,d1
-        add.w   d1,d1
-        move.w  (a1,d1.w),(a0)+
+        move.l  #$01800000,(a0)+        ; COLOR00 = the sky (level_copper)
         addq.w  #1,d0
-        addq.w  #1,d2
         dbf     d7,.line
         lea     cop_lines+(DIL_Y+1)*COP_LINE(pc),a0 ; on the Dilettante's lines, its spare
         move.l  #$01040024,(a0)         ; instructions set BPLCON2: the ship's priority there
         move.l  #$01040024,DIL_H*COP_LINE(a0) ; (update_sprites), then as before below
         rts
 
+; The level's colours into the copper list: the tiles' (front colours 1-7; 0 is see-through),
+; the back's (9-15; 8 is see-through), the sky (8 lines a colour), and the back's modulo.
+level_copper:
+        move.l  lv+LV_TILE_PAL(pc),a0
+        addq.l  #2,a0
+        lea     cop_colours+2(pc),a1
+        moveq   #7-1,d7
+.col:   move.w  (a0)+,(a1)
+        addq.l  #4,a1
+        dbf     d7,.col
+        move.l  lv+LV_BACK_PAL(pc),a0
+        addq.l  #2,a0
+        lea     cop_back_colours+2(pc),a1
+        moveq   #7-1,d7
+.bcol:  move.w  (a0)+,(a1)
+        addq.l  #4,a1
+        dbf     d7,.bcol
+        move.l  lv+LV_SKY(pc),a0
+        lea     cop_lines+COP_SKY(pc),a1
+        moveq   #0,d0                   ; display line 0-255
+        move.w  #LINES-1,d7
+.sky:   move.w  d0,d1
+        lsr.w   #3,d1
+        add.w   d1,d1
+        move.w  (a0,d1.w),(a1)
+        lea     COP_LINE(a1),a1
+        addq.w  #1,d0
+        dbf     d7,.sky
+        move.w  lv+LV_BACK_PLANE_W(pc),d0 ; BPL2MOD: one line of all 3 planes, less the fetch
+        mulu    #PLANES,d0
+        sub.w   #FETCH,d0
+        lea     cop_back_mod+2(pc),a1
+        move.w  d0,(a1)
+        rts
+
 ; ---------------------------------------------------------------------------
-back_at:        dc.l    0               ; the back picture's address
+; LEVELS. Each level is a file on the disk (src/levels/*.s, layout in level.i) and lasts some
+; waves; the last lasts for ever. A wave of another level loads that level into the level's
+; memory (during the captain's memo, or while the title shows), and the game reads it from there.
+levels: dc.w    DISK_SPACE_BLOCK,DISK_SPACE_BLOCKS,2    ; 1: open space, waves 1-2
+        dc.w    DISK_BELT_BLOCK,DISK_BELT_BLOCKS,0      ; 2: the belt, wave 3 on
+LEVEL_ENTRY     = 6                     ; first block, blocks, waves (0 = the rest)
+
+; d1 = the level of wave d0 (from 0), a0 = its entry in levels.
+level_of:
+        lea     levels(pc),a0
+        moveq   #0,d1
+.find:  move.w  4(a0),d2                ; its waves
+        beq.s   .got                    ; the last: the rest
+        sub.w   d2,d0
+        ble.s   .got                    ; wave d0 is one of them
+        addq.w  #1,d1
+        addq.l  #LEVEL_ENTRY,a0
+        bra.s   .find
+.got:   rts
+
+; The level of wave d0 in memory: loaded off the disk if another is there (tl_hook runs while
+; it loads), and set up. The screens are drawn from the map again after (fill_screens).
+need_level:
+        movem.l d0-d7/a0-a6,-(sp)
+        bsr.s   level_of
+        lea     level_on(pc),a1
+        cmp.w   (a1),d1
+        beq.s   .done
+        move.w  d1,(a1)
+        move.w  (a0)+,d0                ; first block
+        move.w  (a0),d1                 ; blocks
+        bsr     pic_buffers             ; a1 = the track buffer (screen 1's memory)
+        add.l   #LEVEL_AT,a0            ; (pic_buffers' a0 = the cleared memory's start)
+        move.l  a0,-(sp)
+        bsr     load_blocks
+        move.l  (sp)+,a0
+        bsr.s   level_setup
+.done:  movem.l (sp)+,d0-d7/a0-a6
+        rts
+
+; The level file just loaded at a0: its header into lv, the pointers made addresses.
+level_setup:
+        lea     lv(pc),a1
+        move.l  a0,d1
+        moveq   #LV_PTRS-1,d7
+.ptr:   move.l  (a0)+,d0
+        add.l   d1,d0
+        move.l  d0,(a1)+
+        dbf     d7,.ptr
+        move.w  (a0)+,(a1)+             ; LV_MAP_W
+        move.w  (a0)+,(a1)+             ; LV_BACK_COLS
+        move.w  (a0)+,(a1)+             ; LV_BACK_PLANE_W
+        move.w  lv+LV_MAP_W(pc),d0
+        lsl.w   #4,d0
+        move.w  d0,(a1)                 ; LV_LEVEL_W
+        bsr     set_view_lx
+        bra     level_copper
+
+; ---------------------------------------------------------------------------
+lv:             dcb.b   LV_SIZE,0       ; the level in memory: its header (level_setup)
+level_on:       dc.w    -1              ; which level that is (from 0), -1 = none yet
 view_x:         dc.l    0               ; the view's left edge, in 1/8 pixels
 view_lx:        dc.w    0               ; its place in the level, pixels (set_view_lx)
 drawn:          dc.w    0               ; the screen drawn last frame (0 or 1): on show next
@@ -2566,7 +2712,9 @@ MV_TICK         = 8                     ; .w frames to the next letter
 MV_WAIT         = 10                    ; .w frames left once it's typed
 MV_FIRE         = 12                    ; .w fire last frame: -1 held
 MV_DONE         = 14                    ; .w all typed
-memo_vars:      dcb.b   16,0
+MV_CLOSE        = 16                    ; .w (right after MV_DONE) it's over
+MV_WAVE         = 18                    ; .w the wave it's for
+memo_vars:      dcb.b   20,0
         ifd     LOAD_STATS
 stats_text:     dc.b    "0000 0000 0000 MOTOR READS FRAMES",0,0
         even
@@ -2589,16 +2737,6 @@ tod_last:       dc.w    0
 shots:          dcb.b   SHOTS*SHOT_SIZE,0
 
 ; Colours are 12 bits, $0RGB, 16 steps per gun.
-sky:    ; 32 colours, top to bottom: deep space, blue, violet (darker than step 0's: it's behind)
-        dc.w    $000,$000,$001,$001,$001,$002,$002,$002
-        dc.w    $003,$003,$013,$013,$014,$114,$114,$115
-        dc.w    $215,$215,$225,$315,$325,$325,$425,$424
-        dc.w    $534,$534,$634,$643,$743,$753,$853,$863
-
-tiles:          incbin  "gen/tiles.bin" ; png2tiles.py: art/tiles.png
-tile_palette:   incbin  "gen/tiles_pal.bin"
-map:            incbin  "gen/map.bin"   ; map2bin.py: art/map.txt
-back_palette:   incbin  "gen/back_pal.bin"
 ship_palette:   incbin  "gen/ship_pal.bin"
 title_palette:  incbin  "gen/title_pal.bin" ; iff2bitmap.py: art/title.iff
 memo_text:      dcb.b   TEXT_SIZE,0     ; the memo's text panel, one plane
@@ -2685,7 +2823,8 @@ copper:
         dc.w    $0104,$0024             ; BPLCON2: sprites in front of both playfields,
                                         ; playfield 1 (the front) in front of 2
         dc.w    $0108,MODULO            ; BPL1MOD: odd planes (front) skip to their next line
-        dc.w    $010a,BACK_MODULO       ; BPL2MOD: even planes (back)
+cop_back_mod:
+        dc.w    $010a,0                 ; BPL2MOD: even planes (back) (level_copper)
 cop_scroll:
         dc.w    $0102,$0000             ; BPLCON1: the delay (scroll_copper)
 cop_planes:
@@ -2777,13 +2916,8 @@ memo_cop_text:
         fail    "the memo's copper waits need line 256 and on (the $ffdf wait)"
         endif
 
-; The back picture goes near the end: it is 95 KB, and pc-relative addresses only reach
-; 32 KB, so nothing should have to reach past it with one. Its address (and the screens') is worked out
-; once at the start, into back_at and scrs.
-        even
-back:           incbin  "gen/back.bin"  ; png2bitmap.py: art/back.png, 3 planes interleaved
-
-; The samples and the tune come after it: only sfx_table's 32-bit offsets reach them.
+; The samples and the tune are past a pc-relative address's reach: sfx_table's 32-bit offsets
+; reach them.
 snd_shot:       incbin  "gen/snd_shot.bin"
 snd_split:      incbin  "gen/snd_split.bin"
 snd_boom:       incbin  "gen/snd_boom.bin"
@@ -2795,7 +2929,7 @@ memo_font:      incbin  "gen/memos_font.bin" ; art/font.txt
 memo_palette:   incbin  "gen/memo_pal.bin" ; iff2bitmap.py: art/memo.iff
 music:          incbin  "gen/music.mod"   ; art/music/*.mod (build.bat says which)
         even
-; (the title and the memo's picture are on the disk: DISK_TITLE, DISK_MEMO, loaded as needed)
+; (the title, the memo's picture and the levels are on the disk: DISK_..., loaded as needed)
         even
 
 ; The last long: how much cleared memory this program wants straight after itself.
