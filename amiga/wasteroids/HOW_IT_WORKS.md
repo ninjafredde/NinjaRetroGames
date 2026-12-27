@@ -154,8 +154,10 @@ own list of saved patches.
   crates and girders all count exactly as they're drawn.
 - **Ship and rocks, shots and rocks:** boxes a little smaller than the pictures, so a corner
   that just touches doesn't count.
-- **A crash:** two explosions, a second with no ship, then it comes back at the first clear
-  height near the middle. It flashes for 2 seconds, and rocks can't hurt it while it does.
+- **A crash:** two explosions, a second with no ship, then the next one comes at the first
+  clear height near the middle. It flashes for 2 seconds, and rocks can't hurt it while it
+  does. There are three ships; after the last, GAME OVER shows for 5 seconds and the title
+  comes back.
 
 ## Waves and the counter
 
@@ -169,10 +171,46 @@ how many can be about at once, and how fast they may drift:
 ```
 
 A wave's first rocks appear in sight ahead of the ship, and the rest drift in from off the
-edge. When every rock and every half is gone, there's a short pause and the next wave starts.
-After the last line, it repeats. The counter shows **W** and the wave, then a rock and the
-**hits left**: 3 for each big rock (the rock itself, then its two halves) and 1 for each small
-one.
+edge. When every rock and every half is gone, the Dilettante comes for the ship (below), and
+WAVE and the next number show in the middle of the screen while it brings the ship back.
+After the last line, it repeats. The counter shows a ship and the **ships left**, then a rock
+and the **hits left**: 3 for each big rock (the rock itself, then its two halves) and 1 for
+each small one.
+
+The counter and the messages are drawn into sprites 4 and 5, the same sprites as two of the
+shots: the counter on their top lines, a shot further down. A sprite can be used again lower
+down the screen once it has finished higher up. Sprite 6 can't show them: the extra word the
+scrolling fetches each line takes the time it would need.
+
+## The Dilettante: launching and docking
+
+The mothership brings Sparrow One into each wave and takes it back aboard at the end, as on
+the C64, but side on. It is a blitter object like the rocks, 160x40 pixels, drawn into the front
+playfield before them, so rocks fly in front of it. Its position is on the screen, not in the
+level: it flies along with the ship while the belt scrolls past them both.
+
+- **Docking:** it comes in from the right and slows to a stop ahead of the ship. The ship flies
+  itself now: it turns right, cruises, and climbs or dives to the bay's line. Then it slides
+  forward into the bay in the stern, and the Dilettante speeds away with it.
+- **Launching:** WAVE n shows, the Dilettante comes in from behind and slows, the ship slides
+  out of the tube under its nose, and the player has it. The Dilettante falls back and is gone,
+  and the wave starts.
+
+Nothing can hurt the ship while it's flying itself.
+
+**How the ship goes inside.** Sprites are drawn in front of the playfields, so normally the
+ship would slide over the hull, not into it. But the Amiga can put sprites behind a playfield
+(BPLCON2, the priority register), and the copper can change that register partway down the
+screen. Each line of the copper list has a spare instruction. On the Dilettante's 40 lines it
+sets BPLCON2, and below them it sets it back. While the ship is in the bay or the tube, those
+lines say "front playfield in front of all sprites". The hull covers the ship, and it shows
+only where the Dilettante's picture is see-through. Above those lines nothing changes, so the
+counter at the top stays in front of the terrain.
+
+![Sparrow One flying into the bay](docs/dock.png) ![Launching from the tube](docs/launch.png)
+
+The Dilettante here is a placeholder drawn by a script (`tools/dilettante.py`), until the
+studio draws it side on from the Library.
 
 ![Wave 5](docs/wave.png)
 
@@ -322,6 +360,6 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Step 6, the game around it:** lives, launching from and docking with the Dilettante, the
-  captain's memos between waves, back to the title at the end.
+- **Step 6, the rest:** the captain's memos between waves, an end screen, the Dilettante
+  drawn by the studio.
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

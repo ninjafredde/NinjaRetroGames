@@ -145,6 +145,18 @@ the radio. Code in `wasteroids/`.
    (picture -> art/title.iff) and `theme` (music: a NinjaMusicStudio Amiga song, fetched from its
    `/api/sync/mod/<song>` -> art/music/theme.mod).
    `-DNO_TITLE`, AUTOPLAY builds skip it.
+   **6b lives** (27 Dec): 3 ships (`-DONE_LIFE` test build); the counter shows ships left and hits
+   left (sprites 4-5: sprite 6 loses its DMA time to the scroll's early fetch); the last crash ->
+   GAME OVER mid-screen for 5 s -> the title, theme from the top, fire = a new game. WAVE n shows
+   before each wave (sprites 4-5, two rows of letters).
+   **6c the Dilettante** (27 Dec): a placeholder side view (`tools/dilettante.py` ->
+   `art/dilettante.png`, 160x40, the tiles' palette) drawn as a bob in screen coordinates. A
+   `dock` state: wave cleared -> it comes in ahead, the ship autopilots (cruise, faces right,
+   lines up, can't be hurt) and slides into the stern bay -> it speeds off -> WAVE n -> it comes
+   in from behind -> the ship slides out of the nose tube -> the player flies, it falls back. The
+   ship goes behind the hull by BPLCON2 = $0020 set in the copper's spare slot on the
+   Dilettante's lines only. A new game starts with the launch. `-DSLOW_DOCK` to watch.
+   Next: the captain's memos (cutscene pictures), an end screen, the studio's Dilettante.
 7. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 

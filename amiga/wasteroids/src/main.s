@@ -1,4 +1,5 @@
-; main.s: Wasteroids for the Amiga 500. Step 4: rocks (blitter bobs), shooting them.
+; main.s: Wasteroids for the Amiga 500. Step 6: the title, three ships, GAME OVER, and the
+; Dilettante launching Sparrow One into each wave and taking it back aboard after.
 ;
 ; The bootblock (boot.s) loaded this file into chip memory and jumped to its first byte,
 ; with BSS_SIZE bytes of cleared memory straight after it (the screens live there).
@@ -99,8 +100,11 @@ NO_MUSIC        = 1
         include "gen/snd_crash.i"
         include "gen/snd_squelch.i"
         include "gen/title.i"           ; TITLE_W, TITLE_H, TITLE_PLANES: iff2bitmap.py
-        ifd     AUTOPLAY                ; (test builds go straight into the game)
+        include "gen/dilettante.i"      ; DIL_W, DIL_H, DIL_WORDS, DIL_BYTES: png2bob.py
+        ifd     AUTOPLAY                ; (test builds go straight into the game,
+        ifnd    TITLE_AUTO              ; unless TITLE_AUTO: the title leaves by itself)
 NO_TITLE        = 1
+        endif
         endif
 TITLE_ROW       = TITLE_W/8             ; bytes in a line of one plane of the title
 
@@ -158,7 +162,8 @@ SCREEN_PAD      = LINE_W                ; a spare line above and below each scre
 SCREEN_STRIDE   = SCREEN_PAD+SCREEN_SIZE+SCREEN_PAD
 MAX_BOBS        = 12                    ; rocks and explosions on a screen at once
 SAVE_MAX        = BIG_WORDS*2*BIG_H*PLANES ; the background under the biggest bob
-SAVES_SIZE      = MAX_BOBS*SAVE_MAX
+DIL_SAVE        = DIL_WORDS*2*DIL_H*PLANES ; ... and under the Dilettante
+SAVES_SIZE      = MAX_BOBS*SAVE_MAX+DIL_SAVE
 BSS_SIZE        = 2*SCREEN_STRIDE+2*SAVES_SIZE ; cleared memory after the program (see the end)
 
 ; A screen's bookkeeping (two of them, at scrs)
@@ -195,7 +200,12 @@ BIG_FAR         = 160                   ; a big rock this far off the display is
 ROCK_EDGE       = 3                     ; the ship touches a rock this far inside its square
 DEAD_TIME       = 50                    ; frames from the ship exploding to it coming back
 SAFE_TIME       = 100                   ; frames it flashes after, and rocks can't hurt it
-WAVE_GAP        = 100                   ; frames between a wave's last rock and the next wave
+        ifd     ONE_LIFE                ; (test build: game over at the first crash)
+LIVES           = 1
+        else
+LIVES           = 3                     ; ships at the start of a game
+        endif
+OVER_TIME       = 250                   ; frames GAME OVER shows before the title comes back
 
 ; The wave under way (at wv)
 WV_NUM          = 0                     ; .w its number, from 1
@@ -203,9 +213,32 @@ WV_ROCKS        = 2                     ; .w big rocks in it (art/waves.txt)
 WV_ONCE         = 4                     ; .w big rocks about at once
 WV_SPEED        = 6                     ; .w top drift speed, 1/8 pixels per frame
 WV_SPAWNED      = 8                     ; .w big rocks sent in so far
-WV_GAP          = 10                    ; .w frames to the next wave, 0 = under way
-WV_LEFT         = 12                    ; .w hits left, for the counter
-WV_SIZE         = 14
+WV_LEFT         = 10                    ; .w hits left, for the counter
+WV_SIZE         = 12
+
+; The Dilettante's visits: it launches the ship at a wave's start and takes it back aboard at
+; the end. Its picture (art/dilettante.png, tools/dilettante.py) faces right: the docking bay
+; is in its stern, the launch tube under its nose. Its x is on the display, not in the level.
+DIL_Y           = 124                   ; its top line on the display (clear sky: map rows 8-9)
+DIL_BAY_X       = 6                     ; the bay's left edge, in the picture
+DIL_BAY_Y       = 14                    ; the ship's top line, to fly into it
+DIL_TUBE_X      = 118                   ; the ship's left edge waiting in the tube
+DIL_TUBE_Y      = 18                    ; its top line there
+DIL_OUT_X       = 166                   ; its left edge once it's out, clear of the nose
+DOCK_X          = 112                   ; where it waits for the ship at a wave's end
+LAUNCH_X        = 16                    ; where it launches the ship from
+DIL_OFF         = -DIL_W-16             ; off the left edge
+DOCK_SLIDE      = 2                     ; pixels per frame the ship slides in or out
+CRUISE          = 3*8                   ; the speed it all flies at, 1/8 pixels per frame
+DOCK_PAUSE      = 75                    ; frames between the two visits: WAVE n on show
+DK_PLAY         = 0                     ; dock: the player flies
+DK_COME         = 1                     ; the wave's over: it comes in ahead, the ship lines up
+DK_IN           = 2                     ; the ship slides into the bay
+DK_AWAY         = 3                     ; it speeds off ahead, the ship aboard
+DK_PAUSE        = 4                     ; WAVE n
+DK_BACK         = 5                     ; it comes in from behind, the ship in the tube
+DK_OUT          = 6                     ; the ship slides out
+DK_DROP         = 7                     ; the player flies; it falls back behind and is gone
 
         ifne    SHIP_W-32
         fail    "ship_terrain expects a 32 pixel wide ship (one long of mask per line)"
@@ -251,6 +284,10 @@ COUNTER_X       = 8                     ; the counter: where on the display
 COUNTER_Y       = 2
 COUNTER_H       = 7                     ; lines (the font's height)
 COUNTER_GAP     = 24                    ; pixels from one sprite of it to the next
+MSG_X           = (VIS_W-21)/2          ; a message (GAME OVER, WAVE n): two rows of 4 letters
+MSG_Y           = 88                    ; (above the Dilettante's band)
+MSG_ROW         = 10                    ; lines from one row to the next
+MSG_LIST        = 2*(4+COUNTER_H*4)+4   ; bytes of one sprite's message list
 SHOT_LIST       = 4+COUNTER_H*4         ; a shot's own position words: after the counter's
 SHOT_SPRITE     = SHOT_LIST+(2+SHOT_H*2+2)*2 ; bytes of a shot sprite's whole list
         ifgt    COUNTER_Y+COUNTER_H+2-(SHIP_TOP+SHIP_GUN_Y)
@@ -321,27 +358,16 @@ start:
         bsr     fill_ring               ; both screens: the whole ring at the view
         lea     SCR_SIZE(a5),a5
         bsr     fill_ring
-        lea     shot_sprites(pc),a0     ; the counter's place on sprites 4-6
-        moveq   #COUNTER_X,d0
-        moveq   #COUNTER_Y,d1
-        moveq   #COUNTER_H,d2
-        moveq   #0,d3
-        moveq   #SHOTS-1,d7
-.counter:
-        bsr     set_sprite
-        add.w   #COUNTER_GAP,d0
-        lea     SHOT_SPRITE(a0),a0
-        dbf     d7,.counter
         ifnd    NO_MUSIC
         lea     sfx_table(pc),a0        ; the tune starts with the game (it's past the
         add.l   #music-sfx_table,a0     ; reach of a pc-relative address)
         bsr     mod_init
         endif
+new_game:                               ; (game over comes back here, the title on show)
         ifnd    NO_TITLE
         bsr     title_wait              ; the theme plays over the title until fire
         endif
-        lea     wv(pc),a4               ; wave 1
-        bsr     next_wave
+        bsr     reset_game              ; (wave 1 comes after its pause: WAVE 1 shows)
         bsr     show_screen
 
         lea     copper(pc),a0
@@ -388,6 +414,12 @@ main_loop:
         bsr     hit_rocks
         bsr     check_ship
         bsr     run_wave
+        move.w  over(pc),d0             ; GAME OVER on show: when its time is up, the title
+        beq.s   .playing
+        lea     over(pc),a0
+        subq.w  #1,(a0)
+        beq     game_over
+.playing:
         bsr     sound_start             ; ...and they start, the frame's work done
         bsr     render                  ; and drawn into the screen not on show
         lea     frame(pc),a0
@@ -466,6 +498,65 @@ wait_vblank:
         rts
 
 ; ---------------------------------------------------------------------------
+; A new game: LIVES ships, no rocks or shots about, the wave count from 0 (next_wave makes it
+; wave 1). The level's view stays where it was: the screens are already drawn there.
+reset_game:
+        lea     lives(pc),a0
+        move.w  #LIVES,(a0)
+        lea     over(pc),a0
+        clr.w   (a0)
+        lea     dead(pc),a0
+        clr.w   (a0)
+        lea     safe(pc),a0
+        clr.w   (a0)
+        lea     fire_wait(pc),a0
+        clr.w   (a0)
+        lea     speed(pc),a0
+        clr.w   (a0)
+        lea     facing(pc),a0
+        clr.w   (a0)
+        lea     ship_x(pc),a0
+        move.w  #SHIP_X_RIGHT,(a0)
+        lea     ship_y(pc),a0
+        move.w  #120,(a0)
+        lea     rocks(pc),a0            ; (their pictures still on the screens come off at
+        move.w  #MAX_ROCKS*ROCK_SIZE/2-1,d0 ; the next render: each screen keeps its own list)
+.rocks: clr.w   (a0)+
+        dbf     d0,.rocks
+        lea     shots(pc),a0
+        moveq   #SHOTS*SHOT_SIZE/2-1,d0
+.shots: clr.w   (a0)+
+        dbf     d0,.shots
+        lea     wv(pc),a0
+        moveq   #WV_SIZE/2-1,d0
+.wave:  clr.w   (a0)+
+        dbf     d0,.wave
+        lea     dock(pc),a0             ; wave 1: WAVE 1, then the Dilettante launches the ship
+        move.w  #DK_PAUSE,(a0)
+        lea     dock_t(pc),a0
+        move.w  #DOCK_PAUSE,(a0)
+        rts
+
+; The last ship lost and GAME OVER shown: the title again (sprites off: they'd keep showing
+; their last lines over it), the theme from the top, and a new game when fire is pressed.
+game_over:
+        ifnd    NO_TITLE
+        move.w  #$0020,DMACON(a6)       ; sprite DMA off
+        moveq   #7,d0
+        lea     SPR0CTL(a6),a0
+.spr:   clr.w   (a0)
+        addq.l  #8,a0
+        dbf     d0,.spr
+        bsr     title_show
+        ifnd    NO_MUSIC
+        lea     sfx_table(pc),a0
+        add.l   #music-sfx_table,a0
+        bsr     mod_init
+        endif
+        endif
+        bra     new_game
+
+; ---------------------------------------------------------------------------
 ; The title: a 32-colour picture (art/title.iff, 5 planes) with a copper list of its own. It goes
 ; on show first, the game sets itself up behind it, then title_wait plays the tune until fire is
 ; pressed. The tune carries on into the game.
@@ -499,11 +590,17 @@ title_show:
 
 title_wait:
         movem.l d0-d7/a0-a6,-(sp)
-.loop:  bsr     wait_vblank
+        move.w  #150,-(sp)              ; (TITLE_AUTO test build: 3 s, then on without fire;
+.loop:  bsr     wait_vblank             ; on the stack: the sound routines use every register)
         bsr     sound_frame             ; the tune, as in the game's loop
         bsr     sound_start
+        ifd     TITLE_AUTO
+        subq.w  #1,(sp)
+        beq.s   .go
+        endif
         btst    #7,CIAA_PRA             ; 0 = fire held
         bne.s   .loop
+.go:    addq.l  #2,sp
         bsr     wait_vblank             ; the game's copper list goes in at the top of a frame
         movem.l (sp)+,d0-d7/a0-a6
         rts
@@ -512,6 +609,11 @@ title_wait:
 ; Left/right: face that way and thrust. Nothing held: coast, losing 1/8 pixel per frame every
 ; other frame. Up/down: climb and dive. Fire: shoot. The view moves on by the speed.
 read_joystick:
+        move.w  dock(pc),d0             ; the Dilettante's visit: nobody at the stick (but as
+        beq.s   .player                 ; it falls back behind)
+        cmp.w   #DK_DROP,d0
+        bne     auto_pilot
+.player:
         move.w  JOY1DAT(a6),d0
         ifd     AUTOPLAY                ; test build: right held (bits 1 and 0, so not down)
         moveq   #3,d0
@@ -594,6 +696,42 @@ read_joystick:
 .no_fire:
         rts
 
+; The Dilettante's visit: the ship faces right and cruises along, and lining up behind it, it
+; climbs or dives to the bay's line.
+auto_pilot:
+        lea     facing(pc),a0
+        clr.w   (a0)
+        lea     speed(pc),a0
+        move.w  (a0),d1
+        cmp.w   #CRUISE,d1
+        beq.s   .speed
+        blt.s   .faster
+        subq.w  #2,d1
+.faster:
+        addq.w  #1,d1
+.speed: move.w  d1,(a0)
+        ext.l   d1
+        lea     view_x(pc),a0
+        add.l   d1,(a0)
+        bsr     set_view_lx
+        move.w  dock(pc),d0
+        cmp.w   #DK_COME,d0
+        bne.s   .done
+        lea     ship_y(pc),a0
+        move.w  #DIL_Y+DIL_BAY_Y,d1
+        sub.w   (a0),d1                 ; how far to go
+        beq.s   .done
+        bpl.s   .down
+        cmp.w   #-SHIP_CLIMB,d1
+        bge.s   .move
+        moveq   #-SHIP_CLIMB,d1
+        bra.s   .move
+.down:  cmp.w   #SHIP_CLIMB,d1
+        ble.s   .move
+        moveq   #SHIP_CLIMB,d1
+.move:  add.w   d1,(a0)
+.done:  rts
+
 ; ---------------------------------------------------------------------------
 ; A shot from the ship's nose, if one of the three sprites is free.
 fire_shot:
@@ -641,7 +779,13 @@ move_shots:
 ; The ship glides to its side of the screen: the left third facing right, the right third
 ; facing left, so there's always room to see what's coming.
 move_ship:
-        move.w  #SHIP_X_RIGHT,d1
+        move.w  dock(pc),d0             ; in the bay or the tube, run_dock moves it
+        beq.s   .glide
+        cmp.w   #DK_COME,d0
+        beq.s   .glide
+        cmp.w   #DK_DROP,d0
+        bne.s   .done
+.glide: move.w  #SHIP_X_RIGHT,d1
         move.w  facing(pc),d0
         beq.s   .target
         move.w  #SHIP_X_LEFT,d1
@@ -664,8 +808,23 @@ move_ship:
 ; ---------------------------------------------------------------------------
 ; Every frame: the ship's and the shots' position words, and the copper's sprite pointers.
 update_sprites:
+        move.w  #$0024,d1               ; BPLCON2 on the Dilettante's lines: the ship in front
+        move.w  dock(pc),d0
+        cmp.w   #DK_IN,d0
+        beq.s   .behind
+        cmp.w   #DK_OUT,d0
+        bne.s   .prio
+.behind:
+        moveq   #$0020,d1               ; ...or, in the bay or the tube, behind its hull (the
+.prio:  lea     cop_lines+(DIL_Y+1)*COP_LINE+2(pc),a0 ; front playfield in front of all sprites)
+        move.w  d1,(a0)
         lea     cop_sprites+2(pc),a3
-        move.w  dead(pc),d0             ; no ship while it's exploded,
+        cmp.w   #DK_AWAY,d0             ; no ship while it's aboard,
+        blo.s   .flying
+        cmp.w   #DK_BACK,d0
+        bls.s   .hidden
+.flying:
+        move.w  dead(pc),d0             ; or while it's exploded,
         bne.s   .hidden
         move.w  safe(pc),d0             ; and every other 4 frames while it's flashing
         beq.s   .shown
@@ -701,7 +860,9 @@ update_sprites:
         add.w   #16,d6
         dbf     d7,.strip
 
-.shots: lea     shots(pc),a4            ; sprites 4-6
+.shots: bsr     message                 ; a message mid-screen instead of the counter and shots?
+        bne     .message
+        lea     shots(pc),a4            ; sprites 4-6
         lea     shot_sprites(pc),a2
         moveq   #SHOTS-1,d7
 .shot:  lea     SHOT_LIST(a2),a0        ; after the counter:
@@ -721,10 +882,20 @@ update_sprites:
         lea     null_sprite(pc),a0      ; sprite 7: nothing
         bsr     point_sprite
 
-        lea     shot_sprites+4(pc),a0   ; the counter: sprite 4 the wave, 5 the hits left
-        lea     glyph_wave(pc),a1
-        move.w  wv+WV_NUM(pc),d0
-        bsr.s   draw_number
+        lea     shot_sprites(pc),a0     ; the counter's place, top left
+        moveq   #COUNTER_X,d0
+        moveq   #COUNTER_Y,d1
+        moveq   #COUNTER_H,d2
+        moveq   #0,d3
+        moveq   #SHOTS-1,d7
+.cnt:   bsr     set_sprite
+        add.w   #COUNTER_GAP,d0
+        lea     SHOT_SPRITE(a0),a0
+        dbf     d7,.cnt
+        lea     shot_sprites+4(pc),a0   ; the counter: sprite 4 the ships left, 5 the hits left
+        lea     glyph_ship(pc),a1       ; (sprite 6 can't show text: the early bitplane fetch
+        move.w  lives(pc),d0            ; for the scroll takes some of its DMA time)
+        bsr     draw_number
         lea     shot_sprites+SHOT_SPRITE+4(pc),a0
         lea     glyph_rock(pc),a1
         move.w  wv+WV_LEFT(pc),d0
@@ -732,8 +903,69 @@ update_sprites:
         move.w  late_shown(pc),d0
         endif
         cmp.w   #99,d0
-        bls.s   draw_number
-        moveq   #99,d0                  ; (and on into draw_number)
+        bls     draw_number
+        moveq   #99,d0
+        bra     draw_number
+
+; A message: two rows of four letters mid-screen on sprites 4 and 5 (msg_sprites: a list each,
+; a segment per row), sprites 6 and 7 off. a2 = its glyph words: sprite 4's rows, then 5's.
+.message:
+        lea     msg_sprites(pc),a0
+        move.w  #MSG_X,d0
+        moveq   #COUNTER_H,d2
+        moveq   #0,d3
+        moveq   #2-1,d6                 ; sprite 4, then 5
+.msg:   move.w  #MSG_Y,d1
+        bsr     set_sprite              ; the first row's position
+        addq.l  #4,a0
+        bsr     draw_letters
+        add.w   #MSG_ROW,d1
+        bsr     set_sprite              ; the second's
+        addq.l  #4,a0
+        bsr     draw_letters
+        clr.l   (a0)+                   ; the end
+        add.w   #16,d0
+        dbf     d6,.msg
+        lea     msg_sprites(pc),a0
+        bsr     point_sprite
+        lea     MSG_LIST(a0),a0
+        bsr     point_sprite
+        lea     null_sprite(pc),a0
+        bsr     point_sprite
+        bra     point_sprite
+
+; Is a message on show? GAME OVER while it lasts, WAVE and the coming wave's number while the
+; Dilettante brings the ship for it. Out: Z clear and a2 = its glyph words, or Z set (none).
+message:
+        lea     over_text(pc),a2
+        move.w  over(pc),d0
+        bne.s   .yes
+        move.w  dock(pc),d0             ; WAVE n while the Dilettante brings the ship
+        cmp.w   #DK_PAUSE,d0
+        blo.s   .no
+        cmp.w   #DK_OUT,d0
+        bhi.s   .no
+        lea     wave_text(pc),a2        ; WAVE n: n under the A and V
+        move.w  wv+WV_NUM(pc),d0
+        addq.w  #1,d0
+        cmp.w   #99,d0
+        bls.s   .n
+        moveq   #99,d0
+.n:     ext.l   d0
+        divu    #10,d0
+        move.w  #10*COUNTER_H,d1        ; blank tens under 10
+        tst.w   d0
+        beq.s   .tens
+        move.w  d0,d1
+        mulu    #COUNTER_H,d1
+.tens:  move.w  d1,8(a2)                ; sprite 4's second row: blank, tens, units
+        swap    d0
+        mulu    #COUNTER_H,d0
+        move.w  d0,10(a2)
+.yes:   moveq   #1,d0
+        rts
+.no:    moveq   #0,d0
+        rts
 
 ; A counter sprite's 7 lines: an icon in colour 1 at its left, then a number in colour 3
 ; (blank tens under 10). a0 = the lines (DATA, DATB), a1 = the icon, d0 = 0-99.
@@ -769,6 +1001,35 @@ draw_number:
         move.w  d2,(a0)+                ; DATA: colour bit 0, icon and digits
         move.w  d1,(a0)+                ; DATB: colour bit 1, digits only
         dbf     d7,.line
+        rts
+
+; Three letters side by side in colour 3 (a counter sprite's 7 lines at a0, moved on past
+; them), a2 = three words, each a glyph's distance from digits (moved on past them).
+draw_letters:
+        movem.l d0-d2/d7/a1/a3-a5,-(sp)
+        lea     digits(pc),a1
+        move.w  (a2)+,d0
+        lea     (a1,d0.w),a3
+        move.w  (a2)+,d0
+        lea     (a1,d0.w),a4
+        move.w  (a2)+,d0
+        lea     (a1,d0.w),a5
+        moveq   #COUNTER_H-1,d7
+.line:  moveq   #0,d1
+        move.b  (a3)+,d1
+        lsl.w   #8,d1                   ; the first at pixel 0
+        moveq   #0,d2
+        move.b  (a4)+,d2
+        lsl.w   #3,d2                   ; the second at 5 (<< 8 >> 5)
+        or.w    d2,d1
+        moveq   #0,d2
+        move.b  (a5)+,d2
+        lsr.w   #2,d2                   ; the third at 10 (<< 8 >> 10)
+        or.w    d2,d1
+        move.w  d1,(a0)+                ; DATA and DATB: colour 3
+        move.w  d1,(a0)+
+        dbf     d7,.line
+        movem.l (sp)+,d0-d2/d7/a1/a3-a5
         rts
 
 ; A sprite's position words. a0 = its list, d0 = x, d1 = y (on the display), d2 = height,
@@ -950,7 +1211,7 @@ render:
 .first: bsr     restore_bobs            ; the backgrounds back, as they were before the rocks
         move.l  view_x(pc),SCR_VIEW(a5)
         bsr     catch_up                ; new columns
-        bsr     draw_rocks              ; and the rocks on top
+        bsr     draw_dil                ; and the Dilettante and the rocks on top
         WAITBLIT                        ; done before it goes on show
         lea     drawn(pc),a0
         eori.w  #1,(a0)
@@ -1063,6 +1324,30 @@ draw_bob:
         move.w  d5,BLTSIZE(a6)          ; go: the CPU carries on while it runs
 .full:  movem.l (sp)+,d0-d7/a0-a4
         rts
+
+; ---------------------------------------------------------------------------
+; The Dilettante on screen a5, when it's in sight: a bob like the rocks, drawn first so they
+; fly in front of it. Off the edges, what's outside the shown part of the ring lands in
+; memory not on show, and goes back with the rest at the next restore_bobs.
+draw_dil:
+        move.w  dock(pc),d0
+        beq.s   .none
+        cmp.w   #DK_PAUSE,d0
+        beq.s   .none
+        move.w  dil_x(pc),d0
+        asr.w   #3,d0
+        cmp.w   #DIL_OFF,d0
+        ble.s   .none
+        cmp.w   #VIS_W,d0
+        bge.s   .none
+        lea     sfx_table(pc),a0        ; (past a pc-relative address's reach)
+        add.l   #dilettante-sfx_table,a0
+        move.w  #DIL_Y,d1
+        moveq   #DIL_WORDS,d2
+        moveq   #DIL_H,d3
+        move.l  #DIL_BYTES/2,d4
+        bra     draw_bob
+.none:  rts
 
 ; ---------------------------------------------------------------------------
 ; Every rock, explosion and all, as a bob on screen a5, if it's near the display.
@@ -1284,13 +1569,10 @@ free_rock:
 ; ahead of the ship. When they and all their halves are gone: a pause, then the next wave.
 ; Hits left (the counter): 3 for each big rock to come or about, 1 for each small one.
 run_wave:
+        move.w  dock(pc),d0             ; the Dilettante's visit instead
+        bne     run_dock
         lea     wv(pc),a4
-        tst.w   WV_GAP(a4)
-        beq.s   .on
-        subq.w  #1,WV_GAP(a4)
-        beq     next_wave
-        rts
-.on:    lea     rocks(pc),a0            ; count the big and the small ones about
+        lea     rocks(pc),a0            ; count the big and the small ones about
         moveq   #0,d1
         moveq   #0,d2
         moveq   #MAX_ROCKS-1,d0
@@ -1312,7 +1594,14 @@ run_wave:
         add.w   d2,d0
         move.w  d0,WV_LEFT(a4)
         bne.s   .more
-        move.w  #WAVE_GAP,WV_GAP(a4)    ; all gone
+        move.w  dead(pc),d0             ; all gone: the Dilettante comes for the ship (once it
+        bne.s   .done                   ; flies again, if it's in pieces)
+        lea     dock(pc),a0
+        move.w  #DK_COME,(a0)
+        lea     safe(pc),a0
+        clr.w   (a0)
+        lea     dil_x(pc),a0
+        move.w  #VIS_W*8,(a0)           ; in from the right
         rts
 .more:  cmp.w   WV_ONCE(a4),d1          ; room for another big one?
         bhs.s   .done
@@ -1333,6 +1622,146 @@ run_wave:
         sub.w   d0,d3
         bra     spawn_big
 .done:  rts
+
+; ---------------------------------------------------------------------------
+; The Dilettante's visit, a step a frame. dil_x and dil_v are in 1/8 pixels; the ship's x in
+; the bay or the tube is dock_off from the Dilettante's.
+run_dock:
+        lea     dil_x(pc),a2
+        add.w   d0,d0
+        move.w  .steps-2(pc,d0.w),d0
+        jmp     .steps(pc,d0.w)
+.steps: dc.w    .come-.steps,.in-.steps,.away-.steps,.pause-.steps
+        dc.w    .back-.steps,.out-.steps,.drop-.steps
+
+.come:  move.w  #DOCK_X*8,d1            ; it comes in ahead and slows...
+        bsr     ease_dil
+        bne     .wait
+        move.w  ship_y(pc),d0           ; ...and waits for the ship to line up
+        cmp.w   #DIL_Y+DIL_BAY_Y,d0
+        bne     .wait
+        move.w  ship_x(pc),d0
+        cmp.w   #SHIP_X_RIGHT,d0
+        bne     .wait
+        sub.w   #DOCK_X,d0
+        lea     dock_off(pc),a0
+        move.w  d0,(a0)
+        moveq   #DK_IN,d0
+        bra     .next
+
+.in:    lea     dock_off(pc),a0         ; the ship slides in, behind the hull
+        bsr     .slide
+        bsr     ship_on_dil
+        cmp.w   #DIL_BAY_X+SHIP_W+8,(a0)
+        blt     .wait
+        clr.w   2(a2)                   ; aboard: it speeds off
+        moveq   #DK_AWAY,d0
+        bra     .next
+
+.away:  addq.w  #1,2(a2)
+        move.w  2(a2),d0
+        add.w   d0,(a2)
+        cmp.w   #VIS_W*8,(a2)
+        blt     .wait
+        lea     dock_t(pc),a0
+        move.w  #DOCK_PAUSE,(a0)
+        moveq   #DK_PAUSE,d0
+        bra     .next
+
+.pause: lea     dock_t(pc),a0           ; WAVE n
+        subq.w  #1,(a0)
+        bne     .wait
+        move.w  #DIL_OFF*8,(a2)         ; then it comes in from behind, the ship in the tube
+        lea     dock_off(pc),a0
+        move.w  #DIL_TUBE_X,(a0)
+        lea     ship_y(pc),a0
+        move.w  #DIL_Y+DIL_TUBE_Y,(a0)
+        moveq   #DK_BACK,d0
+        bra     .next
+
+.back:  bsr     ship_on_dil
+        move.w  #LAUNCH_X*8,d1
+        bsr     ease_dil
+        bne     .wait
+        moveq   #DK_OUT,d0
+        bra     .next
+
+.out:   lea     dock_off(pc),a0         ; the ship slides out of the tube
+        bsr     .slide
+        bsr     ship_on_dil
+        cmp.w   #DIL_OUT_X,(a0)
+        blt     .wait
+        clr.w   2(a2)                   ; out: the player has it
+        moveq   #DK_DROP,d0
+        bra     .next
+
+.drop:  subq.w  #1,2(a2)                ; it slows and falls behind: its speed in the level,
+        move.w  2(a2),d0                ; CRUISE + dil_v, less the view's
+        add.w   #CRUISE,d0
+        sub.w   speed(pc),d0
+        add.w   d0,(a2)
+        move.w  (a2),d0
+        cmp.w   #DIL_OFF*8,d0
+        ble.s   .gone
+        cmp.w   #VIS_W*8,d0
+        blt.s   .wait
+.gone:  lea     dock(pc),a0             ; gone: the wave starts
+        clr.w   (a0)
+        lea     wv(pc),a4
+        bra     next_wave
+
+.next:  lea     dock(pc),a0
+        move.w  d0,(a0)
+.wait:  rts
+
+.slide:                                 ; dock_off (a0) a step on
+        ifd     SLOW_DOCK               ; (test build: a step every 16 frames, to watch)
+        moveq   #15,d0
+        and.w   frame(pc),d0
+        bne.s   .still
+        endif
+        addq.w  #DOCK_SLIDE,(a0)
+.still: rts
+
+; The ship's x in the bay or the tube: the Dilettante's and dock_off.
+ship_on_dil:
+        move.w  dil_x(pc),d0
+        asr.w   #3,d0
+        add.w   dock_off(pc),d0
+        lea     ship_x(pc),a1
+        move.w  d0,(a1)
+        rts
+
+; The Dilettante (x at a2) a sixteenth of the way to d1 (1/8 pixels), at least a pixel.
+; Z set once it's there.
+ease_dil:
+        move.w  d1,d0
+        sub.w   (a2),d0                 ; how far
+        beq.s   .there
+        move.w  d0,d2
+        asr.w   #4,d2
+        bpl.s   .right
+        cmp.w   #-8,d2
+        ble.s   .move
+        moveq   #-8,d2
+        bra.s   .move
+.right: cmp.w   #8,d2
+        bge.s   .move
+        moveq   #8,d2
+.move:  move.w  d0,d3                   ; the last step: straight there
+        bpl.s   .far
+        neg.w   d3
+.far:   move.w  d2,d4
+        bpl.s   .step
+        neg.w   d4
+.step:  cmp.w   d3,d4
+        bhs.s   .snap
+        add.w   d2,(a2)
+        moveq   #1,d0                   ; Z clear: not yet
+        rts
+.snap:  move.w  d1,(a2)
+.there: moveq   #0,d0
+        rts
 
 ; The next wave (a4 = wv): its line of art/waves.txt (after the last, the last again), and
 ; its first big rocks straight away, in sight ahead of the ship.
@@ -1436,12 +1865,22 @@ rock_at:
 ; their pictures). A hit and it explodes; DEAD_TIME later it comes back, safe from rocks for
 ; SAFE_TIME.
 check_ship:
-        lea     dead(pc),a0
+        move.w  dock(pc),d0             ; nothing hurts it on the Dilettante's visit (but as it
+        beq.s   .play                   ; falls back behind, the player flying)
+        cmp.w   #DK_DROP,d0
+        beq.s   .play
+        rts
+.play:  lea     dead(pc),a0
         tst.w   (a0)
         beq.s   .alive
         subq.w  #1,(a0)
-        beq     respawn
-        rts
+        bne.s   .wait
+        move.w  lives(pc),d0
+        bne     respawn                 ; another ship
+        move.w  #$7fff,(a0)             ; none left: it stays gone, GAME OVER shows
+        lea     over(pc),a0
+        move.w  #OVER_TIME,(a0)
+.wait:  rts
 .alive: move.w  ship_y(pc),d3           ; the terrain always (it comes back somewhere clear)
         bsr     ship_terrain
         bne     .hit
@@ -1492,6 +1931,11 @@ check_ship:
         rts
 .hit:   lea     dead(pc),a0
         move.w  #DEAD_TIME,(a0)
+        lea     lives(pc),a0            ; a ship lost
+        tst.w   (a0)
+        beq.s   .lost
+        subq.w  #1,(a0)
+.lost:
         moveq   #SFX_CRASH,d0
         bsr     play_sfx
         moveq   #2,d5                   ; two bursts, along the ship
@@ -1830,6 +2274,9 @@ build_copper:
         addq.w  #1,d0
         addq.w  #1,d2
         dbf     d7,.line
+        lea     cop_lines+(DIL_Y+1)*COP_LINE(pc),a0 ; on the Dilettante's lines, its spare
+        move.l  #$01040024,(a0)         ; instructions set BPLCON2: the ship's priority there
+        move.l  #$01040024,DIL_H*COP_LINE(a0) ; (update_sprites), then as before below
         rts
 
 ; ---------------------------------------------------------------------------
@@ -1848,6 +2295,13 @@ ship_y:         dc.w    120
 fire_wait:      dc.w    0               ; frames until the next shot
 dead:           dc.w    0               ; frames until the exploded ship comes back, 0 = flying
 safe:           dc.w    0               ; frames rocks can't hurt it (flashing)
+lives:          dc.w    LIVES           ; ships left, this one included
+dock:           dc.w    0               ; the Dilettante's visit: DK_PLAY (none) to DK_DROP
+dock_t:         dc.w    0               ; frames left of DK_PAUSE
+dil_x:          dc.w    0               ; its x on the display, 1/8 pixels
+dil_v:          dc.w    0               ; (right after dil_x) its speed, 1/8 pixels per frame
+dock_off:       dc.w    0               ; the ship's x from its, in the bay or the tube
+over:           dc.w    0               ; frames GAME OVER still shows, 0 = playing
 wv:             dcb.b   WV_SIZE,0       ; the wave under way
 sfx_vars:                               ; the sound bookkeeping, at SV_... offsets
         dc.w    0                       ; SV_STARTED: channels set up this frame
@@ -1891,6 +2345,7 @@ shot_sprites:                           ; sprites 4-6: the counter, then a shot
         dc.w    $3ffc,$0ff0
         dc.w    0,0
         endr
+msg_sprites:    dcb.b   2*MSG_LIST,0    ; sprites 4 and 5 while a message shows (update_sprites)
 null_sprite:    dc.w    0,0             ; a sprite that ends before it begins
 
 ; The counter's font: 7 bytes a glyph, a byte a line, the leftmost pixel in bit 7.
@@ -1905,11 +2360,29 @@ digits: dc.b    $60,$90,$90,$90,$90,$90,$60     ; 0
         dc.b    $60,$90,$90,$60,$90,$90,$60     ; 8
         dc.b    $60,$90,$90,$70,$10,$10,$60     ; 9
         dc.b    0,0,0,0,0,0,0                   ; blank
-glyph_wave:
-        dc.b    $88,$88,$88,$a8,$a8,$d8,$88     ; W
 glyph_rock:
         dc.b    $30,$78,$dc,$fc,$f8,$78,$30     ; a rock
-        even                            ; (the font is 91 bytes: words must start even)
+glyph_ship:
+        dc.b    $80,$c0,$f0,$fc,$f0,$c0,$80     ; a ship: the ships left
+glyph_g:dc.b    $60,$90,$80,$b0,$90,$90,$70
+glyph_a:dc.b    $60,$90,$90,$f0,$90,$90,$90
+glyph_m:dc.b    $90,$f0,$f0,$90,$90,$90,$90
+glyph_e:dc.b    $f0,$80,$80,$e0,$80,$80,$f0
+glyph_v:dc.b    $90,$90,$90,$90,$90,$60,$60
+glyph_r:dc.b    $e0,$90,$90,$e0,$a0,$90,$90
+glyph_w:dc.b    $90,$90,$90,$90,$f0,$f0,$90     ; (4 wide: the counter's W is 5)
+        even                            ; (the font is an odd number of bytes: words start even)
+; Messages: glyphs as distances from digits; sprite 4's rows (3 letters each), then sprite 5's.
+over_text:
+        dc.w    glyph_g-digits,glyph_a-digits,glyph_m-digits    ; GAM  E
+        dc.w    0,glyph_v-digits,glyph_e-digits                 ; OVE  R
+        dc.w    glyph_e-digits,10*COUNTER_H,10*COUNTER_H
+        dc.w    glyph_r-digits,10*COUNTER_H,10*COUNTER_H
+wave_text:
+        dc.w    glyph_w-digits,glyph_a-digits,glyph_v-digits    ; WAV  E
+        dc.w    10*COUNTER_H,0,0                                ;  nn (message fills them in)
+        dc.w    glyph_e-digits,10*COUNTER_H,10*COUNTER_H
+        dc.w    10*COUNTER_H,10*COUNTER_H,10*COUNTER_H
 waves:  incbin  "gen/waves.bin"         ; waves2bin.py: art/waves.txt
         even
 
@@ -2011,6 +2484,7 @@ snd_split:      incbin  "gen/snd_split.bin"
 snd_boom:       incbin  "gen/snd_boom.bin"
 snd_crash:      incbin  "gen/snd_crash.bin"
 snd_squelch:    incbin  "gen/snd_squelch.bin"
+dilettante:     incbin  "gen/dilettante.bin" ; png2bob.py: art/dilettante.png
 music:          incbin  "gen/music.mod"   ; art/music/*.mod (build.bat says which)
         even
 title:          incbin  "gen/title.bin" ; iff2bitmap.py: art/title.iff, 5 planes interleaved

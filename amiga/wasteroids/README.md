@@ -7,16 +7,26 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 
 ![Wave 5: rocks coming in, the Dilettante behind](docs/wave.png)
 
-## Now: step 4 done, rocks in waves
+## Now: step 6, the game around it
+The game opens on the title picture with the theme playing; fire starts a game. The mothership
+*Dilettante* flies in and launches Sparrow One from the tube under its nose, then falls back
+behind. When a wave is cleared it comes back ahead, the ship lines up behind it and flies into
+the bay in its stern, and it carries the ship off to the next wave. Three ships: the counter
+shows the ships left, then the hits left in the wave. With the last one gone, GAME OVER, then
+the title again.
+
+![Sparrow One flying into the Dilettante's bay, and launching from its nose](docs/dock.png) ![](docs/launch.png)
+
 Sparrow One flies over a two-layer parallax asteroid belt: 16x16 tiles in front, a painted
 picture behind at a quarter of the speed (dual playfield), the copper sky behind both.
 The ship is made of hardware sprites (two attached pairs: 32x16 in 15 colours), the shots
 are three more sprites. Rocks drift through the belt, drawn by the blitter into a double
 buffered screen: shoot a big one and it splits in two small ones, shoot a small one and it
-explodes. The rocks come in waves (`art/waves.txt`); the counter at the top left shows the
-wave (W) and the hits left in it (a big rock takes 3: itself and its two halves). Touch the
-terrain (pixel exact) or a rock and the ship explodes; it comes back a second later, flashing,
-and rocks can't hurt it until it stops. No lives, score or sound yet.
+explodes. The rocks come in waves (`art/waves.txt`); WAVE and its number show before each, and
+the counter shows the hits left in it (a big rock takes 3: itself and its two halves). Touch
+the terrain (pixel exact) or a rock and the ship explodes; the next one comes a second later,
+flashing, and rocks can't hurt it until it stops. Sound effects and the music on Paula's four
+channels. No score yet.
 
 Joystick in port 2:
 - left / right: turn that way and thrust; with nothing held it coasts to a stop. Facing right
@@ -36,6 +46,10 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   - `-DDEBUG_TRAPS` a crash stops the game and draws what and where as stripes
   - `-DNO_SOUND` silent, everything else the same (to measure what sound costs)
   - `-DNO_MUSIC` the sound effects without the tune
+  - `-DNO_TITLE` straight into the game (AUTOPLAY builds skip the title too, unless
+    `-DTITLE_AUTO`: it leaves by itself after 3 seconds)
+  - `-DONE_LIFE` game over at the first crash
+  - `-DSLOW_DOCK` the ship slides in and out of the Dilettante 16 times slower, to watch it
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
@@ -68,6 +82,10 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   HOW_IT_WORKS.md, "First art from the studio"); the hand-drawn placeholder is in git history.
 - `art/cutscenes/*.iff`: 320x256, 32-colour cutscene pictures from the studio (John in the
   cockpit and the hangar, the Dilettante). Not used by the game yet.
+- `art/dilettante.png`: the Dilettante side on, facing right, 160x40 in the **tiles' palette**
+  (it's a bob in the front playfield, like the rocks). A placeholder drawn by
+  `tools/dilettante.py` until the studio draws it. The bay in its stern and the tube under its
+  nose are at fixed places in the picture: `DIL_BAY_*` and `DIL_TUBE_*` in `src/main.s`.
 - `art/waves.txt`: the waves, a line each: big rocks in it, how many about at once (1-4), how
   fast they may drift. After the last line, it repeats. `tools/waves2bin.py` reads it.
 - `art/rock_big.png` (32x32), `art/rock_small.png` (16x16), `art/boom.png` (4 frames of 16x16

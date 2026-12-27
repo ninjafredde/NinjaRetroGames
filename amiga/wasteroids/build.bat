@@ -10,7 +10,9 @@ rem Test builds: set DEFS= any of these before build.bat (set DEFS= to go back):
 rem   -DTEST_ROCKS   rocks held on the ship's line of fire
 rem   -DAUTOPLAY     the game holds right and fire itself
 rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
-rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too)
+rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too, unless -DTITLE_AUTO: it leaves after 3 s)
+rem   -DONE_LIFE     game over at the first crash
+rem   -DSLOW_DOCK    the ship slides in and out of the Dilettante 16 times slower
 rem   -DNO_SOUND     silent (no effects, no tune);  -DNO_MUSIC  effects only
 rem   set MUSIC=name  plays art\music\name.mod (default theme: the theme slot, synced from the music studio; test tries each effect)
 rem   -DSHOW_LATE    the counter shows frames missed per 128 (should stay 0) instead of hits
@@ -29,6 +31,7 @@ python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --
 python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1
 python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --frame 16 || exit /b 1
 python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || exit /b 1
+python "%T%\png2bob.py" art\dilettante.png -o src\gen\dilettante --sym DIL --frame 160 || exit /b 1
 python "%T%\iff2bitmap.py" art\title.iff -o src\gen\title --sym TITLE --planes 5 || exit /b 1
 if not defined MUSIC set MUSIC=theme
 copy /y art\music\%MUSIC%.mod src\gen\music.mod >nul || exit /b 1
