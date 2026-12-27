@@ -9,6 +9,7 @@
 ; shows the back picture), so it loads into chip memory, like everything in this game.
 ;
 ; Rules a level keeps:
+; - tile 0 is empty (all colour 0): the game skips work where there's nothing (open sky);
 ; - map rows 8-9 (lines 124-163, where the Dilettante flies) are clear of terrain;
 ; - the rocks and the Dilettante are drawn in the front playfield too, in the tiles' colours
 ;   1-7: a level's front palette should keep them looking right;

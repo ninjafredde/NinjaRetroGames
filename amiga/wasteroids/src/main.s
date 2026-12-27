@@ -184,9 +184,12 @@ SCR_COL         = 4                     ; .l the ring's first world column
 SCR_VIEW        = 8                     ; .l the view it was last drawn at (1/8 pixels)
 SCR_SAVES       = 12                    ; .l where its saved backgrounds go
 SCR_COUNT       = 16                    ; .w bobs drawn, to paste back
-SCR_LIST        = 18                    ; per bob: screen address .l, saved at .l, BLTSIZE .w, modulo .w
+SCR_NEXT        = 18                    ; .l where the next background saved goes
+SCR_LIST        = 22                    ; per bob: screen address .l, saved at .l (0: nothing was
+                                        ; behind it, it's cleared instead), BLTSIZE .w, modulo .w
 SCR_ENTRY       = 12
-SCR_SIZE        = SCR_LIST+MAX_BOBS*SCR_ENTRY
+SCR_RING        = SCR_LIST+MAX_BOBS*SCR_ENTRY ; .w per ring column: the map column it holds
+SCR_SIZE        = SCR_RING+RING*2       ; (-1: unknown, fill_ring)
 
 ; A rock (also a small rock, or an explosion)
 ROCK_TYPE       = 0                     ; .w 0 = free, BIG, SMALL, BOOM
@@ -195,7 +198,8 @@ ROCK_Y          = 6                     ; .w y on the display, 1/8 pixels
 ROCK_VX         = 8                     ; .w speed, 1/8 pixels per frame
 ROCK_VY         = 10                    ; .w
 ROCK_T          = 12                    ; .w an explosion's age in frames
-ROCK_SIZE       = 14
+ROCK_DX         = 14                    ; .w its x on the display, as move_rocks left it
+ROCK_SIZE       = 16
 MAX_ROCKS       = MAX_BOBS
 BIG             = 1
 SMALL           = 2
@@ -365,8 +369,10 @@ start:
         move.l  d0,d1
         add.l   #2*SCREEN_STRIDE,d1
         move.l  d1,SCR_SAVES(a5)
+        move.l  d1,SCR_NEXT(a5)
         add.l   #SAVES_SIZE,d1
         move.l  d1,SCR_SIZE+SCR_SAVES(a5)
+        move.l  d1,SCR_SIZE+SCR_NEXT(a5)
 
         ifnd    NO_TITLE
         bsr     title_show              ; the title picture shows while the game sets up
@@ -404,6 +410,22 @@ new_game:                               ; (game over comes back here, the title 
         move.b  $bfe801,(a0)
         endif
 
+; The test build's second gauge (SHOW_LOAD), on the ships counter: the frame's share used up
+; to probe LOAD_AT (10, the end of the logic, unless the build says another)
+        ifd     SHOW_LOAD
+        ifnd    LOAD_AT
+LOAD_AT set     10
+        endif
+        endif
+PROBE   macro
+        ifd     SHOW_LOAD
+        ifeq    LOAD_AT-\1
+        lea     logic_max(pc),a0
+        bsr     line_max
+        endif
+        endif
+        endm
+
 main_loop:
         bsr     wait_vblank
         ifd     SHOW_LATE               ; test build: count frames the loop didn't make in time
@@ -427,15 +449,25 @@ main_loop:
 .shown:
         endif
         bsr     show_screen             ; last frame's drawing goes on show (the copper list)...
+        PROBE   1
         bsr     update_sprites          ; ...and the sprites where they were when it was drawn
+        PROBE   2
         bsr     sound_frame             ; sounds asked for last frame: set up (sound_start below)
+        PROBE   3
         bsr     read_joystick           ; then the next frame: the ship's speed and height,
+        PROBE   4
         bsr     move_ship               ; the view moves on
+        PROBE   5
         bsr     move_shots
+        PROBE   6
         bsr     move_rocks
+        PROBE   7
         bsr     hit_rocks
+        PROBE   8
         bsr     check_ship
+        PROBE   9
         bsr     run_wave
+        PROBE   10
         move.w  over(pc),d0             ; GAME OVER on show: when its time is up, the title
         beq.s   .playing
         lea     over(pc),a0
@@ -444,9 +476,42 @@ main_loop:
 .playing:
         bsr     sound_start             ; ...and they start, the frame's work done
         bsr     render                  ; and drawn into the screen not on show
+        ifd     SHOW_LOAD               ; test build: how much of the frame that took
+        bsr     load_gauge
+        endif
         lea     frame(pc),a0
         addq.w  #1,(a0)
-        bra.s   main_loop
+        bra     main_loop
+
+        ifd     SHOW_LOAD
+; The frame's work is done: the beam's line now, counted from VBLANK_LINE where it began, is the
+; time it took. The most in each 128 frames shows, as a percentage of a frame (99 = all of it:
+; a frame missed, or nearly).
+load_gauge:
+        lea     load_max(pc),a0
+; a0 = a max and its shown value: the beam's line now, if more than the max so far, and every
+; 128 frames the max, as a percentage of the frame, to be shown
+line_max:
+        move.l  VPOSR(a6),d0
+        lsr.l   #8,d0
+        and.w   #$1ff,d0                ; the line, 0-312
+        sub.w   #VBLANK_LINE,d0
+        bpl.s   .wrapped
+        add.w   #313,d0                 ; (past the frame's end and round again)
+.wrapped:
+        cmp.w   (a0),d0
+        bls.s   .less
+        move.w  d0,(a0)
+.less:  moveq   #127,d0
+        and.w   frame(pc),d0
+        bne.s   .done
+        move.w  (a0),d0                 ; every 128: the most, in hundredths of 313 lines
+        clr.w   (a0)
+        mulu    #100,d0
+        divu    #313,d0
+        move.w  d0,2(a0)                ; shown
+.done:  rts
+        endif
 
         ifd     DEBUG_TRAPS
 ; A crash: no more DMA, and the screen shows what and where, over and over. The top band is the
@@ -493,6 +558,12 @@ trap_show:
 
 ; A screen's whole ring of columns at the view (a5 = the screen).
 fill_ring:
+        move.l  SCR_SAVES(a5),SCR_NEXT(a5) ; (no bobs on it: nothing saved)
+        lea     SCR_RING(a5),a0         ; what the ring holds: forgotten, so all of it is drawn
+        moveq   #RING-1,d7
+.forget:
+        move.w  #-1,(a0)+
+        dbf     d7,.forget
         move.l  view_x(pc),d0
         move.l  d0,SCR_VIEW(a5)
         lsr.l   #3+4,d0                 ; -> its first column
@@ -1210,12 +1281,18 @@ update_sprites:
         lea     shot_sprites+4(pc),a0   ; the counter: sprite 4 the ships left, 5 the hits left
         lea     glyph_ship(pc),a1       ; (sprite 6 can't show text: the early bitplane fetch
         move.w  lives(pc),d0            ; for the scroll takes some of its DMA time)
+        ifd     SHOW_LOAD
+        move.w  logic_shown(pc),d0
+        endif
         bsr     draw_number
         lea     shot_sprites+SHOT_SPRITE+4(pc),a0
         lea     glyph_rock(pc),a1
         move.w  wv+WV_LEFT(pc),d0
         ifd     SHOW_LATE               ; test build: frames missed instead of hits left
         move.w  late_shown(pc),d0
+        endif
+        ifd     SHOW_LOAD               ; test build: the busiest frame's share instead
+        move.w  load_shown(pc),d0
         endif
         cmp.w   #99,d0
         bls     draw_number
@@ -1508,6 +1585,9 @@ catch_up:
 ; Draw world column d0 (16 tiles) into both copies of its ring column, on screen a5.
 ; The blitter copies each tile: its 16 lines x 3 planes are 48 words in a row in tiles.bin,
 ; and 48 rows of one word on the interleaved screen (each PLANE_W bytes below the last).
+; Only tiles that differ from what that ring column holds now (SCR_RING: the map column drawn
+; there before) are drawn: in open sky, empty over empty, nothing at all. Empty tiles that must
+; go are cleared, as many in a row as there are in one blit (D alone, all 0).
 draw_column:
         move.l  d0,d1
         divu    #RING,d1
@@ -1515,34 +1595,76 @@ draw_column:
         add.w   d1,d1
         move.l  SCR_BASE(a5),a1
         adda.w  d1,a1                   ; the column's top line, plane 0, first copy
+        lea     SCR_RING(a5),a4
+        adda.w  d1,a4
         divu    lv+LV_MAP_W(pc),d0
         swap    d0                      ; the level loops: map column = column mod its width
-        lsl.w   #4,d0                   ; 16 bytes a map column
+        move.w  (a4),d2                 ; the map column there now...
+        move.w  d0,(a4)                 ; ...and from now on
         move.l  lv+LV_MAP(pc),a2
+        lea     never(pc),a4            ; (none known: never the same)
+        tst.w   d2
+        bmi.s   .old
+        lsl.w   #4,d2                   ; 16 bytes a map column
+        lea     (a2,d2.w),a4
+.old:   lsl.w   #4,d0
         adda.w  d0,a2
         move.l  lv+LV_TILES(pc),a3
         WAITBLIT
-        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy
         move.l  #-1,BLTAFWM(a6)
         move.w  #0,BLTAMOD(a6)          ; the tile: packed
         move.w  #PLANE_W-2,BLTDMOD(a6)  ; the screen: on to the next plane line
         moveq   #MAP_H-1,d7
 .row:   moveq   #0,d3
         move.b  (a2)+,d3                ; tile number
+        cmp.b   (a4)+,d3
+        beq.s   .same                   ; the one there already
+        tst.b   d3
+        beq.s   .empty
         mulu    #TILE_BYTES,d3
         lea     (a3,d3.l),a0
         WAITBLIT
+        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy
         move.l  a0,BLTAPT(a6)
         move.l  a1,BLTDPT(a6)
         move.w  #(TILE*PLANES)<<6|1,BLTSIZE(a6)
-        lea     RING*2(a1),a4           ; and the second copy, 44 bytes on
+        move.l  a1,d5                   ; and the second copy, 44 bytes on
+        add.l   #RING*2,d5
         WAITBLIT
         move.l  a0,BLTAPT(a6)
-        move.l  a4,BLTDPT(a6)
+        move.l  d5,BLTDPT(a6)
         move.w  #(TILE*PLANES)<<6|1,BLTSIZE(a6)
-        lea     LINE_W*TILE(a1),a1      ; the next row of tiles
+.same:  lea     LINE_W*TILE(a1),a1      ; the next row of tiles
         dbf     d7,.row
         rts
+.empty: moveq   #TILE*PLANES,d3         ; empty where something was: and the next ones like it
+        bra.s   .count
+.more:  tst.b   (a2)
+        bne.s   .clear
+        tst.b   (a4)
+        beq.s   .clear
+        addq.l  #1,a2
+        addq.l  #1,a4
+        add.w   #TILE*PLANES,d3
+.count: dbf     d7,.more
+.clear: lsl.w   #6,d3
+        addq.w  #1,d3                   ; BLTSIZE: those lines, one word
+        WAITBLIT
+        move.l  #$01000000,BLTCON0(a6)
+        move.l  a1,BLTDPT(a6)
+        move.w  d3,BLTSIZE(a6)
+        move.l  a1,d5
+        add.l   #RING*2,d5
+        WAITBLIT
+        move.l  d5,BLTDPT(a6)
+        move.w  d3,BLTSIZE(a6)
+        lsr.w   #6,d3
+        mulu    #PLANE_W,d3
+        adda.l  d3,a1                   ; past them
+        tst.w   d7
+        bpl     .row
+        rts
+never:  dcb.b   MAP_H,$ff               ; no tile is $ff
 
 ; ---------------------------------------------------------------------------
 ; The screen drawn last frame goes on show; the next frame is drawn into the other.
@@ -1559,8 +1681,10 @@ render:
         bne.s   .first                  ; screen 1 was drawn last: draw into 0
         lea     SCR_SIZE(a5),a5
 .first: bsr     restore_bobs            ; the backgrounds back, as they were before the rocks
+        PROBE   11
         move.l  view_x(pc),SCR_VIEW(a5)
         bsr     catch_up                ; new columns
+        PROBE   12
         bsr     draw_dil                ; and the Dilettante and the rocks on top
         WAITBLIT                        ; done before it goes on show
         lea     drawn(pc),a0
@@ -1571,6 +1695,7 @@ render:
 ; Paste back the backgrounds saved under this screen's rocks, newest first (where two rocks
 ; overlap, the later one saved a piece of the earlier: undone in the opposite order).
 restore_bobs:                           ; a5 = the screen
+        move.l  SCR_SAVES(a5),SCR_NEXT(a5) ; the saved copies' room is free again
         move.w  SCR_COUNT(a5),d7
         beq.s   .done
         lea     SCR_LIST(a5),a2
@@ -1579,13 +1704,17 @@ restore_bobs:                           ; a5 = the screen
         adda.l  d0,a2                   ; past the newest
         subq.w  #1,d7
         WAITBLIT
-        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy (BLTCON1 0)
         move.l  #-1,BLTAFWM(a6)         ; all of every word
         move.w  #0,BLTAMOD(a6)          ; the saved copy is packed
 .bob:   lea     -SCR_ENTRY(a2),a2
         WAITBLIT
-        move.l  4(a2),BLTAPT(a6)        ; from the saved copy
-        move.l  (a2),BLTDPT(a6)         ; to where it came from
+        move.l  4(a2),d0                ; from the saved copy...
+        beq.s   .clear
+        move.l  #$09f00000,BLTCON0(a6)  ; A -> D, a plain copy (BLTCON1 0)
+        move.l  d0,BLTAPT(a6)
+        bra.s   .go
+.clear: move.l  #$01000000,BLTCON0(a6)  ; ...or nothing was behind it: D alone, all 0 (half
+.go:    move.l  (a2),BLTDPT(a6)         ; the memory turns of a copy, and nothing saved)
         move.w  10(a2),BLTDMOD(a6)
         move.w  8(a2),BLTSIZE(a6)       ; go
         dbf     d7,.bob
@@ -1611,6 +1740,8 @@ draw_bob:
         swap    d5                      ; the first ring column on show
         move.w  d0,d6
         asr.w   #4,d6                   ; whole words in (negative off the left edge)
+        bsr     open_sky                ; d7 = 0 if only empty tiles are behind it,
+        bsr     bob_alone               ; -1 if no other bob either
         add.w   d5,d6
         add.w   d6,d6
         move.l  SCR_BASE(a5),a1
@@ -1627,26 +1758,28 @@ draw_bob:
         sub.w   d2,d6
         sub.w   d2,d6                   ; modulo: a row's end to the next plane line
 
-        move.w  SCR_COUNT(a5),d7        ; its entry in the list, and where to save
+        move.w  SCR_COUNT(a5),d1        ; its entry in the list
         lea     SCR_LIST(a5),a2
-        mulu    #SCR_ENTRY,d7
-        adda.w  d7,a2
-        move.l  SCR_SAVES(a5),a3
-        tst.w   SCR_COUNT(a5)
-        beq.s   .first
-        move.l  4-SCR_ENTRY(a2),a3      ; after the previous saved copy:
-        move.w  8-SCR_ENTRY(a2),d7      ; its rows x words x 2 bytes
-        move.w  d7,d1
+        mulu    #SCR_ENTRY,d1
+        adda.w  d1,a2
+        addq.w  #1,SCR_COUNT(a5)
+        move.l  a1,(a2)
+        move.w  d5,8(a2)
+        move.w  d6,10(a2)
+        clr.l   4(a2)                   ; nothing saved...
+        tst.w   d7
+        beq.s   .cut                    ; ...when there's only empty sky behind it
+        bmi     .copy                    ; (and nothing at all: a plain copy will do)
+        move.l  SCR_NEXT(a5),a3         ; where to save
+        move.l  a3,4(a2)
+        move.w  d5,d1                   ; and after it, the next: rows x words x 2 bytes
         lsr.w   #6,d1
+        move.w  d5,d7
         and.w   #63,d7
         mulu    d1,d7
         add.l   d7,d7
-        adda.l  d7,a3
-.first: move.l  a1,(a2)
-        move.l  a3,4(a2)
-        move.w  d5,8(a2)
-        move.w  d6,10(a2)
-        addq.w  #1,SCR_COUNT(a5)
+        add.l   a3,d7
+        move.l  d7,SCR_NEXT(a5)
 
         WAITBLIT                        ; save: A (the screen) -> D (the saved copy)
         move.l  #$09f00000,BLTCON0(a6)
@@ -1657,7 +1790,7 @@ draw_bob:
         move.w  #0,BLTDMOD(a6)
         move.w  d5,BLTSIZE(a6)
 
-        WAITBLIT                        ; cut: D = (A and B) or (not A and C)
+.cut:   WAITBLIT                        ; cut: D = (A and B) or (not A and C)
         move.w  d0,d7
         or.w    #$0fca,d7               ; channels A B C D + minterm $CA, A shifted
         move.w  d7,BLTCON0(a6)
@@ -1673,6 +1806,100 @@ draw_bob:
         move.w  d6,BLTDMOD(a6)
         move.w  d5,BLTSIZE(a6)          ; go: the CPU carries on while it runs
 .full:  movem.l (sp)+,d0-d7/a0-a4
+        rts
+
+.copy:  WAITBLIT                        ; alone in the sky: D = B, the picture shifted (its
+        move.w  #$05cc,BLTCON0(a6)      ; pixels outside the mask are 0, like the sky; each
+        move.w  d0,BLTCON1(a6)          ; line's spare word is 0, so nothing shifts in). Half
+        move.l  a0,BLTBPT(a6)           ; the memory turns of a cut
+        move.l  a1,BLTDPT(a6)
+        move.w  #0,BLTBMOD(a6)
+        move.w  d6,BLTDMOD(a6)
+        move.w  d5,BLTSIZE(a6)
+        bra.s   .full
+
+; Is there only empty sky (tile 0) behind a bob? Then its background needn't be saved: it's put
+; back by clearing. (Where it covers a bob drawn before it, that one's own restore, later in
+; restore_bobs, repaints its part.) Only bobs wholly on show are checked: off the edges, the
+; ring's memory holds other columns.
+;   d6 = the bob's first word on show (from 0), d2 = its words, d1 = its top line, d3 = lines,
+;   a5 = the screen. Out: d7 = 0 if open sky, else 1. Keeps the rest.
+open_sky:
+        moveq   #1,d7
+        tst.w   d6
+        bmi.s   .out                    ; off the left
+        movem.l d0-d6/a0,-(sp)
+        move.w  d6,d0
+        add.w   d2,d0
+        cmp.w   #RING,d0
+        bgt.s   .no                     ; off the right
+        move.l  SCR_VIEW(a5),d0
+        lsr.l   #3+4,d0                 ; the view's world column
+        add.w   d6,d0
+        divu    lv+LV_MAP_W(pc),d0
+        clr.w   d0
+        swap    d0                      ; the bob's first map column
+        move.w  d1,d4
+        lsr.w   #4,d4                   ; its first row of tiles
+        add.w   d3,d1
+        subq.w  #1,d1
+        lsr.w   #4,d1
+        sub.w   d4,d1                   ; its rows of tiles, less 1
+        subq.w  #1,d2                   ; its columns, less 1
+        move.l  lv+LV_MAP(pc),a0
+.col:   move.w  d0,d5
+        lsl.w   #4,d5                   ; 16 bytes a map column
+        add.w   d4,d5
+        move.w  d1,d6
+.tile:  tst.b   (a0,d5.w)
+        bne.s   .no
+        addq.w  #1,d5
+        dbf     d6,.tile
+        addq.w  #1,d0                   ; the next column, round the loop
+        cmp.w   lv+LV_MAP_W(pc),d0
+        blo.s   .in
+        moveq   #0,d0
+.in:    dbf     d2,.col
+        movem.l (sp)+,d0-d6/a0
+        moveq   #0,d7
+        rts
+.no:    movem.l (sp)+,d0-d6/a0
+.out:   rts
+
+; Notes the bob's place (bob_rects, by its number on the screen), and if it's in open sky (d7 =
+; 0), whether a bob drawn before it on this screen overlaps it: if none does, d7 = -1.
+;   d6 = its first word on show, d2 = its words, d1 = its top line, d3 = lines. Keeps the rest.
+bob_alone:
+        movem.l d0-d5/a0-a1,-(sp)
+        lea     bob_rects(pc),a0
+        move.w  SCR_COUNT(a5),d0        ; the bobs before it
+        move.w  d0,d4
+        lsl.w   #3,d4
+        lea     (a0,d4.w),a1            ; its own place in the list
+        move.w  d6,d4                   ; left word
+        move.w  d6,d5
+        add.w   d2,d5                   ; right (past it)
+        add.w   d1,d3                   ; bottom (past it)
+        move.w  d4,(a1)+
+        move.w  d5,(a1)+
+        move.w  d1,(a1)+
+        move.w  d3,(a1)
+        tst.w   d7
+        bne.s   .done
+        subq.w  #1,d0
+        bmi.s   .alone
+.other: cmp.w   2(a0),d4                ; left of its right edge,
+        bge.s   .next
+        cmp.w   (a0),d5                 ; right of its left,
+        ble.s   .next
+        cmp.w   6(a0),d1                ; above its bottom,
+        bge.s   .next
+        cmp.w   4(a0),d3                ; below its top: they overlap
+        bgt.s   .done
+.next:  addq.l  #8,a0
+        dbf     d0,.other
+.alone: moveq   #-1,d7
+.done:  movem.l (sp)+,d0-d5/a0-a1
         rts
 
 ; ---------------------------------------------------------------------------
@@ -1806,6 +2033,7 @@ move_rocks:
         move.w  #(LINES-BIG_H-ROCK_TOP)*8,d0
 .store: move.w  d0,ROCK_Y(a0)
         bsr     rock_dx                 ; left far behind: let it go, it comes again ahead
+        move.w  d0,ROCK_DX(a0)          ; (kept for the tests that follow this frame)
         cmp.w   #-BIG_FAR,d0
         blt.s   .let_go
         cmp.w   #VIS_W+BIG_FAR,d0
@@ -1820,6 +2048,7 @@ move_rocks:
         cmp.w   #LINES*8,d0
         bgt.s   .free
         bsr     rock_dx
+        move.w  d0,ROCK_DX(a0)
         cmp.w   #-64,d0
         blt.s   .free
         cmp.w   #VIS_W+64,d0
@@ -1842,8 +2071,7 @@ hit_rocks:
         beq     .next_rock
         cmp.w   #BOOM,d4
         beq     .next_rock
-        move.l  a3,a0
-        bsr     rock_dx                 ; d0 = the rock's x on the display
+        move.w  ROCK_DX(a3),d0          ; the rock's x on the display
         moveq   #BIG_W,d3
         cmp.w   #BIG,d4
         beq.s   .size
@@ -1890,13 +2118,14 @@ hit_rocks:
 .along: add.w   d0,ROCK_VX(a3)
         move.w  #-SPLIT_VY,ROCK_VY(a3)
         add.l   #8*8,ROCK_X(a3)         ; (the small one sits in the big one's middle)
+        addq.w  #8,ROCK_DX(a3)
         add.w   #8*8,ROCK_Y(a3)
         bsr     free_rock               ; ...and the other half down, if there's room
         beq.s   .next_shot
         move.l  (a3),(a0)
         move.l  4(a3),4(a0)
         move.l  8(a3),8(a0)
-        move.w  12(a3),12(a0)
+        move.l  12(a3),12(a0)
         move.w  #SPLIT_VY,ROCK_VY(a0)
         bra.s   .next_shot
 .next_rock:
@@ -2259,8 +2488,7 @@ check_ship:
         beq.s   .next
         cmp.w   #BOOM,d4
         beq.s   .next
-        move.l  a3,a0
-        bsr     rock_dx                 ; d0 = the rock's left edge on the display
+        move.w  ROCK_DX(a3),d0          ; the rock's left edge on the display
         moveq   #BIG_W-ROCK_EDGE,d3
         cmp.w   #BIG,d4
         beq.s   .size
@@ -2362,28 +2590,34 @@ ship_terrain:
         move.w  d5,d0
         lsl.w   #4,d0                   ; 16 bytes a map column
         lea     (a2,d0.w),a1
-        bsr.s   .next_col
+        bsr     .next_col
         lea     (a2,d0.w),a3
-        bsr.s   .next_col
+        bsr     .next_col
         lea     (a2,d0.w),a4
-        move.l  lv+LV_TILES(pc),a2
+        moveq   #-1,d4                  ; the row of tiles looked up: none yet
         moveq   #SHIP_H-1,d7
 .line:  move.l  (a0)+,d5                ; the ship's pixels on this line
         beq.s   .next
+        move.w  d3,d0
+        lsr.w   #4,d0                   ; its row of tiles
+        cmp.w   d0,d4
+        beq.s   .same
+        move.w  d0,d4                   ; a new row: its three tiles' addresses
+        bsr.s   .row
+.same:  move.l  ter_tiles(pc),d0
+        beq.s   .next                   ; all three empty: nothing to touch on this row
         moveq   #15,d2
         and.w   d3,d2
         mulu    #PLANES*2,d2            ; the line's bytes in a tile
-        move.w  d3,d4
-        lsr.w   #4,d4                   ; the row of tiles
-        move.l  a1,a5
+        move.l  d0,a5
         bsr.s   .pixels
         move.w  d0,d1
         swap    d1
-        move.l  a3,a5
+        move.l  ter_tiles+4(pc),a5
         bsr.s   .pixels
         move.w  d0,d1                   ; column 0's 16 pixels, then column 1's
         lsl.l   d6,d1                   ; from the ship's left edge on
-        move.l  a4,a5
+        move.l  ter_tiles+8(pc),a5
         bsr.s   .pixels
         and.l   #$ffff,d0               ; and the first of column 2's that shifted in
         lsl.l   d6,d0
@@ -2400,6 +2634,35 @@ ship_terrain:
         tst.l   d0
         rts
 
+.pixels:                                ; d0.w = which of the 16 pixels on this line of the
+        move.w  (a5,d2.w),d0            ; tile at a5 are solid: any plane set, not colour 0
+        or.w    2(a5,d2.w),d0
+        or.w    4(a5,d2.w),d0
+        rts
+
+.row:                                   ; ter_tiles = the tiles in row d4 of the map columns at
+        movem.l d0-d1/a0,-(sp)          ; a1, a3, a4 (ter_tiles = 0 if all three are empty)
+        lea     ter_tiles+12(pc),a0
+        moveq   #0,d1                   ; any not empty?
+        move.l  a4,a5
+        bsr.s   .tile
+        move.l  a3,a5
+        bsr.s   .tile
+        move.l  a1,a5
+        bsr.s   .tile
+        tst.w   d1
+        bne.s   .some
+        clr.l   (a0)
+.some:  movem.l (sp)+,d0-d1/a0
+        rts
+.tile:  moveq   #0,d0
+        move.b  (a5,d4.w),d0
+        or.w    d0,d1
+        mulu    #TILE_BYTES,d0
+        add.l   lv+LV_TILES(pc),d0
+        move.l  d0,-(a0)
+        rts
+
 .next_col:                              ; d0 = the next map column's offset, round the loop
         addq.w  #1,d5
         cmp.w   lv+LV_MAP_W(pc),d5
@@ -2410,16 +2673,6 @@ ship_terrain:
         lsl.w   #4,d0
         rts
 
-.pixels:                                ; d0.w = which of the 16 pixels on this line of the
-        moveq   #0,d0                   ; tile in row d4 of map column a5 are solid
-        move.b  (a5,d4.w),d0
-        mulu    #TILE_BYTES,d0
-        add.w   d2,d0
-        lea     (a2,d0.w),a5
-        move.w  (a5)+,d0                ; any plane set: not colour 0
-        or.w    (a5)+,d0
-        or.w    (a5),d0
-        rts
 
 ; d0.w = the next number from a simple generator (seed * 25173 + 13849, 16 bits).
 ; ---------------------------------------------------------------------------
@@ -2818,6 +3071,14 @@ late:           dc.w    0               ; frames the main loop missed (so far in
 late_shown:     dc.w    0               ; ... in the last 128 times round
 tod_last:       dc.w    0
         endif
+        ifd     SHOW_LOAD
+load_max:       dc.w    0               ; the most lines a frame's work took (so far in this 128)
+load_shown:     dc.w    0               ; ... in the last 128, as a percentage of the frame
+logic_max:      dc.w    0               ; the same, up to the end of the game's logic
+logic_shown:    dc.w    0
+        endif
+bob_rects:      dcb.w   MAX_BOBS*4,0    ; draw_bob: left word, right, top line, bottom, per bob
+ter_tiles:      dcb.l   3,0             ; ship_terrain: the 3 tiles beside the ship on a row
 shots:          dcb.b   SHOTS*SHOT_SIZE,0
 
 ; Colours are 12 bits, $0RGB, 16 steps per gun.

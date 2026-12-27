@@ -140,7 +140,11 @@ though memory comes in 16-pixel words. The screen keeps each line's 3 planes nex
 other ("interleaved"), so one blit draws all 3 planes at once.
 
 Before a rock is drawn, the blitter saves the patch of background under it. Next frame it
-pastes the patch back, newest first, and the tiles reappear where the rock was.
+pastes the patch back, newest first, and the tiles reappear where the rock was. In open sky
+there is nothing to save: the game looks at the map under the rock first, and if it's all
+empty tiles, the rock is simply cleared away next frame. If no other rock overlaps it either,
+the rock needn't even be cut in: a plain copy of its picture does, because the picture's
+pixels outside the rock are 0, like the sky (see the time budget below).
 
 **Double buffering.** Drawing a rock while the beam is showing that part of the screen would
 flicker. So there are two front screens: you watch one while the next frame is drawn into the
@@ -256,6 +260,47 @@ at full speed. Three changes fixed it:
 
 After that: 0 frames missed, right through wave 12.
 
+### The planet's big waves (step 7e)
+
+Five steps later the planet's waves (four big rocks at once) were missing up to 25 frames in
+128. A frame-missed count says *that* it's too slow, not *where*, so the game got a second test
+build, `SHOW_LOAD`: when a frame's work is done it reads which line the beam is on, and the
+counter shows the busiest frame of the last 128 as a share of the frame. Markers (`PROBE`)
+between the main loop's calls show the share used up to that point, one test build per marker.
+They found the frame split like this, at the busiest moments:
+
+| part | share of the frame |
+| --- | --- |
+| the copper list, the 32 bands' positions | 7% |
+| the ship's sprites and the counter | 5% |
+| the music player | 5% |
+| moving the ship, shots and rocks; shots against rocks | 8% |
+| the ship against the terrain and the rocks | 10% |
+| pasting backgrounds back | 9% |
+| new columns of tiles | 13% |
+| cutting in the rocks | 38% |
+
+Four changes, each measured:
+
+1. **The ship against the terrain** worked out the tiles' addresses with two multiplications
+   on each of the ship's 16 lines. Now it looks the three tiles up once per row of tiles, and
+   skips a row where all three are empty (most of the sky).
+2. **Rocks in open sky** need no saved background: cleared away next frame instead (the
+   blitter writing zeros, without reading anything). A rock alone in the sky is copied, not
+   cut: 3 of the blitter's cycles per word instead of 4.
+3. **Each rock's place on the display** is worked out once a frame, when it moves, instead of
+   again for every shot and every test.
+4. **New columns** only draw the tiles that differ from what that part of the ring held
+   before. The ring has 22 columns, so a new column lands where the column 22 back was; over
+   open sky that was empty too, and nothing needs drawing at all. Each screen remembers which
+   map column each part of its ring holds.
+
+The last one is the surprise. Most of the planet's columns are sky, and clearing 11 empty tiles
+cost more than copying the 5 of ground. Not drawing them at all took the columns from 13% of a
+frame to almost nothing. After the four: the busiest wave 5 and wave 9 frames dropped from
+97-99% to 60-85%, and 0 frames missed. The worst moment left is the ship exploding with every
+rock slot full: about 96%, still inside the frame.
+
 ## Sound: Paula
 
 Paula is the chip that plays sound: four channels, each playing **8-bit samples** (a
@@ -361,7 +406,8 @@ music doesn't stop for loading. Measured: about 18 KB a second, with each track 
 
 ## Levels
 
-Waves 1 and 2 are in open space, wave 3 on in the asteroid belt. Each level is its own file on
+Waves 1 and 2 are in open space, 3 and 4 in the asteroid belt, and from wave 5 the big ones
+come low over a planet. Each level is its own file on
 the disk with everything that makes it look the way it does: the tiles, the map, the back
 picture, their colours and the copper sky. Only one level is in memory at a time, so more levels
 cost disk space, not memory.
@@ -409,6 +455,25 @@ a frame (checked with `-DSHOW_LATE`, rocks flying).
 Proving it took a test frame. With every band pointed at the same row of stars and no offsets,
 the only difference between bands is their speed, so bands of the same speed should line up and
 the others fan out. They do: eight columns of stars, one per speed.
+
+### Over a planet
+
+The planet (`src/levels/planet.s`) puts the bands to a third use: mountain ranges. Its back
+picture is 120 lines (`art/levels/planet/back.png`, drawn by `tools/planet.py`): a strip of
+stars, then a far range with snow on the peaks, a middle range lit along its rims, near hills,
+and 8 lines of solid ground colour. Each range has its own bands, all at its speed and starting
+at the same place, so it moves as one piece: the far range at 2/16 of the front's speed, the
+middle at 4/16, the hills at 6/16, and the bands below them show the solid strip. Each strip is
+painted on the colour of the range behind it, so the joins between bands don't show. The sky
+fades from night at the top to a warm dusk behind the far peaks.
+
+![Over the planet](docs/planet.png)
+
+In front, the ground rolls along the bottom: flat, slopes, craters, boulders, crystals and the
+odd beacon, in the belt's colours (the rocks and the Dilettante share that palette). The ridges
+are sums of waves that fit a whole number of times across the picture, so it loops without a
+seam. Bands that share a speed and a start are worked out once: the belt's 32 bands cost one
+sum, the planet's eleven.
 
 ## How it's built
 
@@ -459,7 +524,8 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Levels:** stars in bands behind open space, then a flight over a planet.
+- **The ending:** win the last wave and the crew meets at the coffee machine: a picture of the
+  three of them over half the screen, their words typing out under it, like the memos.
 - **Step 6, the rest:** a picture of Josef for the memos, an end screen, the Dilettante drawn
   by the studio, and Jimmie calling in when a ship is lost (a comms box over the game).
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

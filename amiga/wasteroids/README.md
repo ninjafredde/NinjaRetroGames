@@ -8,13 +8,19 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 ![Wave 5: rocks coming in, the Dilettante behind](docs/wave.png)
 
 ## Now: step 7, levels
-The game has levels, each a file on the disk that loads while the captain's memo types out:
-waves 1-2 in open space, then the asteroid belt from wave 3. Each level brings its own tiles,
-map, back picture, colours, sky and **bands**: the back is shown in 32 bands of 8 lines, each at
-its own speed. Open space has no terrain, only rocks in front of stars in bands from 1/16 to
-8/16 of the front's speed. Next: a level over a planet.
+The game has three levels, each a file on the disk that loads while the captain's memo types
+out: waves 1-2 in open space, 3-4 in the asteroid belt, and from wave 5 the big ones, low over a
+planet. Each level brings its own tiles, map, back picture, colours, sky and **bands**: the back
+is shown in 32 bands of 8 lines, each at its own speed. Open space has no terrain, only rocks in
+front of stars in bands from 1/16 to 8/16 of the front's speed. The planet has rolling ground
+in front, and behind it a dusk sky and three mountain ranges at 2/16, 4/16 and 6/16.
 
-![Open space: stars at eight speeds](docs/space.png)
+![Open space: stars at eight speeds](docs/space.png) ![Over the planet: three ranges behind the ground](docs/planet.png)
+
+Every frame fits in a fiftieth of a second, the busiest planet waves included: the game's
+logic takes about 30% of a frame, the drawing the rest of what's used, and the worst frame
+(every rock slot full, the ship exploding) tops out just under 100%. How it got there is in
+[HOW_IT_WORKS.md](HOW_IT_WORKS.md#the-time-budget).
 
 ## Step 6, the game around it
 The game opens on the title picture with the theme playing; fire starts a game. The mothership
@@ -54,6 +60,10 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   - `-DAUTOPLAY` the game holds right and fire by itself
   - `-DSHOW_LATE` the counter shows frames the game missed in the last 128 instead of hits
     (WinUAE's FPS is the emulated screen's, always 50: this is the game's own)
+  - `-DSHOW_LOAD` the counter shows, for the busiest of the last 128 frames, how much of the
+    frame its work took (99 = all of it), and the ships counter how much the logic took. With
+    `-DLOAD_AT=n` the ships counter measures up to marker n instead: 1-10 follow the main
+    loop's calls (`PROBE` in `main.s`), 11 after the backgrounds go back, 12 after the new columns
   - `-DDEBUG_TRAPS` a crash stops the game and draws what and where as stripes
   - `-DNO_SOUND` silent, everything else the same (to measure what sound costs)
   - `-DNO_MUSIC` the sound effects without the tune

@@ -17,6 +17,7 @@ rem   -DSLOW_DOCK    the ship slides in and out of the Dilettante 16 times slowe
 rem   -DNO_SOUND     silent (no effects, no tune);  -DNO_MUSIC  effects only
 rem   set MUSIC=name  plays art\music\name.mod (default theme: the theme slot, synced from the music studio; test tries each effect)
 rem   -DSHOW_LATE    the counter shows frames missed per 128 (should stay 0) instead of hits
+rem   -DSHOW_LOAD    the counter shows the busiest frame's share in %, the ships counter the logic's (-DLOAD_AT=n: up to PROBE n)
 setlocal
 cd /d "%~dp0"
 set T=..\tools

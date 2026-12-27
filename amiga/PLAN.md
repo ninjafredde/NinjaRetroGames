@@ -204,7 +204,22 @@ the radio. Code in `wasteroids/`.
    Found on the way: since 6c the rocks weren't drawn at all (render called draw_dil, which never
    went on into draw_rocks); they flew, hit and were hit unseen, and the belt's painted distant rocks
    hid it. Fixed: draw_dil falls through into draw_rocks.
-   Next: 7d, a level over a planet (ground only).
+   **7d planet level** (27 Dec, ca25175): level 3, waves 5 on ("the big ones"). Ground tiles in
+   the belt's palette (flat, slopes, crater, boulder, crystal, beacon) on a 128-column map that
+   rolls along rows 11-13; behind, a 640x120 back: stars, far range (snow), middle range (lit
+   rims), near hills, solid strip, in bands at 1/16, 2/16, 4/16, 6/16; dusk sky. All drawn by
+   tools/planet.py (placeholders). Levels: space 1-2, belt 3-4, planet 5 on; memos 5 and 8.
+   Bands sharing speed and start are worked out once.
+   **7e frame budget** (27 Dec): the planet's busy waves missed up to 25 frames in 128. New test
+   build SHOW_LOAD (busiest frame's share; ships counter = share up to PROBE n, LOAD_AT=n). Found:
+   copper 7%, sprites 5%, music 5%, moves + shots 8%, ship tests 10%, restores 9%, columns 13%,
+   cuts 38%. Fixed: ship_terrain looks tiles up once per row and skips empty rows; bobs over
+   empty tiles (wholly on show) save nothing and are cleared (D only) next frame, and if no
+   earlier bob overlaps, copied (B -> D) instead of cut; ROCK_DX kept from move_rocks; columns
+   only draw tiles that differ from what the ring slot holds (SCR_RING per screen, reset by
+   fill_ring). Rule added: tile 0 is empty. Wave 5/9 busiest frames 97-99% -> 60-85%, crash with
+   all slots full ~96%; SHOW_LATE: 0 missed on waves 3, 5, 9.
+   Next: the ending (coffee machine picture, half screen, dialogue under it).
 8. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 
