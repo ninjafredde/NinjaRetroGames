@@ -227,6 +227,25 @@ a little synthesiser script: the shot is a square wave falling in pitch; the exp
 random levels held for longer and longer, so the noise falls in pitch as it dies, the old arcade
 boom.
 
+### Music: our own MOD player
+
+The music is a **MOD**: the Amiga's own music file, made in a tracker (ProTracker back then,
+OpenMPT today). It holds the instruments as short samples, and *patterns*: 64 rows of 4
+channels, each cell saying which note, which instrument and which *effect* (slide, vibrato,
+fade...). The game carries the file as it is, and `src/modplay.s` plays it: 50 times a second
+it takes a step (a *tick*); every 6 ticks comes a new row, where the notes start; on the ticks
+between, the effects bend them. The player only says what each channel should sound like;
+the same sound code as the effects hands it to Paula.
+
+When an effect fires it borrows a channel and the music carries on underneath, heard there
+again from its next note. Effects only take channels 3 and 4, so a tune keeps its melody and
+bass on 1 and 2 and they never drop out.
+
+We wrote the player ourselves rather than use a well-known one, so it can be read like the
+rest of the game, and so anyone (and any AI) is welcome to use it. `art/music/test.mod` is a
+tune made by a script (`tools/testtune.py`) to try each effect; `../tools/modfile.py` reads and
+writes MOD files from Python.
+
 Sound isn't quite free: while a channel plays, Paula takes 4 memory slots on every line that
 the blitter would otherwise use, about 2% of its time. In the stress test (rocks held in the
 line of fire, firing nonstop) the busiest moment of wave 9 now misses 2 frames in 128; normal
@@ -235,7 +254,7 @@ play misses none.
 ## How it's built
 
 ```
-art/*.png, *.txt, sounds/*.wav ──> Python converters ──> src/gen/*.bin
+art/*.png, *.txt, sounds/*.wav ──> Python converters ──> src/gen/*.bin   (music/*.mod as it is)
                                    (tools/, ../tools/)        │
 src/main.s + src/boot.s ──> vasm (assembler) ──> game.bin, boot.bin
                                                      │
@@ -281,7 +300,8 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Step 5, music:** the sound effects are in; a tune next.
+- **Music from NinjaMusicStudio:** an Amiga export (4 channels, sampled instruments) to a `.mod`
+  the game plays, and then the real tune.
 - **Step 6, the game around it:** title picture, lives, launching from and docking with the
   Dilettante, the captain's memos between waves.
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

@@ -78,3 +78,8 @@ and music, test builds, and how to run it on real hardware.
 ## Licence
 
 [MIT](LICENSE): code, art and music. Use it, learn from it, build on it.
+
+That includes AI. Feed it to a language model, train on it, let an AI assistant read it and
+help you build your own retro game from it: all welcome. Much of this repo was itself written
+together with one. If something here ends up in your project, made by you, by a machine or by
+both, that's the best thing it could do.

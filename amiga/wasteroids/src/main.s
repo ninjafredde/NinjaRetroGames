@@ -90,6 +90,9 @@
         include "gen/rock_small.i"      ; SMALL_...
         include "gen/boom.i"            ; BOOM_...
         include "gen/waves.i"           ; WAVES: lines in art/waves.txt
+        ifd     NO_SOUND                ; (silent: no tune either)
+NO_MUSIC        = 1
+        endif
         include "gen/snd_shot.i"        ; SND_SHOT_LEN (words), SND_SHOT_PER: wav2sample.py
         include "gen/snd_split.i"
         include "gen/snd_boom.i"
@@ -223,8 +226,8 @@ SHOT_H          = 2                     ; lines
 SHOT_SIZE       = 6                     ; a shot: direction (0 = free), x, y
 
 ; Sounds: an entry of sfx_table each (SFX_ENTRY bytes): the sample's offset from the table.l,
-; length.w, period.w, volume.w, channel.w (-1 = take turns on 1 and 3, for the rocks), frames.w.
-; Channels 0 and 3 come out on the left, 1 and 2 on the right.
+; length.w, period.w, volume.w, channel.w, frames.w. Effects use channels 2 and 3 only: the
+; music's melody and bass stay on 0 and 1. Channels 0 and 3 are heard left, 1 and 2 right.
 SFX_SHOT        = 0
 SFX_SPLIT       = 1
 SFX_BOOM        = 2
@@ -236,9 +239,9 @@ SV_STARTED      = 0                     ; sfx_vars
 SV_LINE         = 2
 SV_WISH         = 4
 SV_ON           = 6
-SV_TURN         = 8
-SV_WANT         = 10
-SV_LEFT         = 18
+SV_WANT         = 8
+SV_LEFT         = 16
+SV_REP          = 24
 COUNTER_X       = 8                     ; the counter: where on the display
 COUNTER_Y       = 2
 COUNTER_H       = 7                     ; lines (the font's height)
@@ -321,6 +324,11 @@ start:
         add.w   #COUNTER_GAP,d0
         lea     SHOT_SPRITE(a0),a0
         dbf     d7,.counter
+        ifnd    NO_MUSIC
+        lea     sfx_table(pc),a0        ; the tune starts with the game (it's past the
+        add.l   #music-sfx_table,a0     ; reach of a pc-relative address)
+        bsr     mod_init
+        endif
         lea     wv(pc),a4               ; wave 1
         bsr     next_wave
         bsr     show_screen
@@ -1556,8 +1564,13 @@ ship_terrain:
 ; Sound. Paula plays a sample by DMA: given where it is (AUDxLC), its length (AUDxLEN), how
 ; fast (AUDxPER) and how loud (AUDxVOL), and its channel's DMA turned on, it fetches the
 ; sample by itself, and when it reaches the end it starts again from AUDxLC/AUDxLEN. Those two
-; are only read at each (re)start, so once a sound is under way we point them at a word of
-; silence: the sound plays once, then the channel loops that silent word.
+; are only read at each (re)start, so once a sound is under way we point them at what should
+; repeat: a word of silence for a sound effect (it plays once), a note's loop for music.
+;
+; Two things want Paula: the music (modplay.s: it says per channel what should be heard) and
+; the sound effects (play_sfx). An effect holds its channel while it plays; the music goes on
+; underneath and is heard there again from its next note. So tunes keep their melody and bass
+; on channels 0 and 1, which the effects never take.
 ;
 ; play_sfx only notes the wish (d0 = SFX_...; every register kept), so the game can ask from
 ; anywhere; sound_frame, once a frame, does the hardware part.
@@ -1570,37 +1583,30 @@ play_sfx:
         lea     sfx_table(pc),a0
         move.w  10(a0,d0.w),d1          ; its channel
         lea     sfx_vars(pc),a0
-        tst.w   d1
-        bpl.s   .chan
-        eor.w   #2,SV_TURN(a0)          ; -1: the rocks take turns on 1 and 3
-        move.w  SV_TURN(a0),d1
-.chan:  bset    d1,SV_WISH+1(a0)
+        bset    d1,SV_WISH+1(a0)
         add.w   d1,d1
         move.w  d0,SV_WANT(a0,d1.w)     ; the newest wish on a channel wins
         movem.l (sp)+,d0-d1/a0
         rts
 
-; Kept short, as it runs every frame: channel masks (bit n = channel n) say which need anything.
 sound_frame:
         lea     sfx_vars(pc),a0
-        move.w  SV_ON(a0),d2            ; (a channel started is also on)
-        or.w    SV_WISH(a0),d2
-        beq     .done                   ; nothing playing or asked for
-        move.w  SV_STARTED(a0),d2       ; started last frame: after this play, silence
+        move.w  SV_STARTED(a0),d2       ; started last frame: now what repeats after
         beq.s   .count
         clr.w   SV_STARTED(a0)
-        lea     silence(pc),a1
+        lea     SV_REP(a0),a1
         lea     AUD0LC(a6),a2
-.quiet: lsr.w   #1,d2
-        bcc.s   .q_next
-        move.l  a1,(a2)
-        move.w  #1,AUD_LEN(a2)
-.q_next:
+.rep:   lsr.w   #1,d2
+        bcc.s   .r_next
+        move.l  (a1),(a2)
+        move.w  4(a1),AUD_LEN(a2)
+.r_next:
+        addq.l  #6,a1
         lea     $10(a2),a2
         tst.w   d2
-        bne.s   .quiet
-.count: move.w  SV_ON(a0),d2            ; played out: DMA off, so the channel stops fetching
-        beq.s   .wishes                 ; (its slots each line go back to the blitter)
+        bne.s   .rep
+.count: move.w  SV_ON(a0),d2            ; effects played out: their channel's DMA off
+        beq.s   .music
         lea     SV_LEFT(a0),a1
         moveq   #0,d3
         moveq   #1,d4
@@ -1615,22 +1621,60 @@ sound_frame:
         tst.w   d2
         bne.s   .c
         tst.w   d3
-        beq.s   .wishes
+        beq.s   .music
         move.w  d3,DMACON(a6)
         eor.w   d3,SV_ON(a0)
+
+.music: moveq   #0,d3                   ; d3: the channels to (re)start this frame
+        lea     mod_state(pc),a4
+        tst.w   MS_PLAY(a4)
+        beq.s   .wishes
+        bsr     mod_frame
+        moveq   #0,d3                   ; (again: the player used d3. Left over, its bits went
+        lea     sfx_vars(pc),a0         ; to DMACON and turned the picture off at every note)
+        move.w  SV_ON(a0),d5            ; the channels effects hold (or are about to)
+        or.w    SV_WISH(a0),d5
+        lea     mod_ch(pc),a3
+        lea     AUD0LC(a6),a2
+        lea     SV_REP(a0),a1
+        moveq   #0,d4
+.mus:   btst    d4,d5
+        bne.s   .m_held
+        tst.w   MCH_TRIG(a3)            ; a new note: set up to start
+        beq.s   .m_now
+        clr.w   MCH_TRIG(a3)
+        bset    d4,d3
+        move.l  MCH_START(a3),(a2)
+        move.w  MCH_LEN(a3),AUD_LEN(a2)
+        move.l  MCH_REP(a3),(a1)
+        move.w  MCH_REPLEN(a3),4(a1)
+.m_now: move.w  MCH_OUTPER(a3),AUD_PER(a2) ; and its period and volume, every frame
+        move.w  MCH_VOL(a3),AUD_VOL(a2)
+        bra.s   .m_next
+.m_held:
+        clr.w   MCH_TRIG(a3)            ; (an effect's channel: the note isn't heard)
+.m_next:
+        lea     MCH_SIZE(a3),a3
+        lea     $10(a2),a2
+        addq.l  #6,a1
+        addq.w  #1,d4
+        cmp.w   #4,d4
+        blo.s   .mus
+
 .wishes:
-        move.w  SV_WISH(a0),d3          ; new sounds
-        beq.s   .done
+        lea     sfx_vars(pc),a0
+        move.w  SV_WISH(a0),d2          ; new sound effects
+        beq.s   .start
         clr.w   SV_WISH(a0)
-        move.w  d3,DMACON(a6)           ; their DMA off (no SET bit): they stop
-        or.w    d3,SV_ON(a0)
-        move.w  d3,SV_STARTED(a0)       ; sound_start turns them on
-        move.b  VPOSR+2(a6),SV_LINE(a0) ; the beam's line now (its low 8 bits)
+        or.w    d2,d3
+        or.w    d2,SV_ON(a0)
         lea     sfx_table(pc),a3
         lea     SV_WANT(a0),a1
         lea     AUD0LC(a6),a2
-.set:   lsr.w   #1,d3
-        bcc.s   .s_next
+        lea     silence(pc),a5
+        moveq   #0,d4
+.set:   btst    d4,d2
+        beq.s   .s_next
         move.w  (a1),d0
         move.l  a3,d1
         add.l   (a3,d0.w),d1
@@ -1639,11 +1683,22 @@ sound_frame:
         move.w  6(a3,d0.w),AUD_PER(a2)
         move.w  8(a3,d0.w),AUD_VOL(a2)
         move.w  12(a3,d0.w),SV_LEFT-SV_WANT(a1) ; frames it plays
+        move.w  d4,d0                   ; then silence repeats
+        mulu    #6,d0
+        move.l  a5,SV_REP(a0,d0.w)
+        move.w  #1,SV_REP+4(a0,d0.w)
 .s_next:
         addq.l  #2,a1
         lea     $10(a2),a2
-        tst.w   d3
-        bne.s   .set
+        addq.w  #1,d4
+        cmp.w   #4,d4
+        blo.s   .set
+
+.start: and.w   #15,d3                  ; only ever the 4 audio channels' bits in DMACON
+        beq.s   .done
+        move.w  d3,DMACON(a6)           ; their DMA off (no SET bit): they stop
+        move.w  d3,SV_STARTED(a0)       ; sound_start turns them on
+        move.b  VPOSR+2(a6),SV_LINE(a0) ; the beam's line now (its low 8 bits)
 .done:  rts
 
 ; Paula only notices a channel's DMA went off at the end of a sample period, so it must stay
@@ -1657,9 +1712,12 @@ sound_start:
         sub.b   SV_LINE(a0),d0
         cmp.b   #3,d0
         blo.s   .wait
+        and.w   #15,d3
         or.w    #$8000,d3
         move.w  d3,DMACON(a6)           ; SET + those channels: they start
 .none:  rts
+
+        include "modplay.s"
 
 random:
         move.w  seed(pc),d0
@@ -1738,13 +1796,13 @@ dead:           dc.w    0               ; frames until the exploded ship comes b
 safe:           dc.w    0               ; frames rocks can't hurt it (flashing)
 wv:             dcb.b   WV_SIZE,0       ; the wave under way
 sfx_vars:                               ; the sound bookkeeping, at SV_... offsets
-        dc.w    0                       ; SV_STARTED: channels set up this frame (silenced next)
+        dc.w    0                       ; SV_STARTED: channels set up this frame
         dc.b    0,0                     ; SV_LINE: the beam's line then
         dc.w    0                       ; SV_WISH: channels play_sfx asked for
-        dc.w    0                       ; SV_ON: channels playing
-        dc.w    1                       ; SV_TURN: the rocks' channel, 1 or 3
-        dc.w    0,0,0,0                 ; SV_WANT: per channel, the sound asked for (table offset)
+        dc.w    0                       ; SV_ON: channels effects hold
+        dc.w    0,0,0,0                 ; SV_WANT: per channel, the effect asked for (table offset)
         dc.w    0,0,0,0                 ; SV_LEFT: per channel, frames until it has played
+        dcb.b   4*6,0                   ; SV_REP: per channel, what repeats after the start (.l, .w)
         ifd     SHOW_LATE
 late:           dc.w    0               ; frames the main loop missed (so far in this 128)
 late_shown:     dc.w    0               ; ... in the last 128 times round
@@ -1808,21 +1866,16 @@ boom:           incbin  "gen/boom.bin"       ; art/boom.png, 4 frames
 ; Sounds (Paula reads these by DMA: chip memory too). wav2sample.py: art/sounds/*.wav
 sfx_table:
         dc.l    snd_shot-sfx_table
-        dc.w    SND_SHOT_LEN,SND_SHOT_PER,40,0,SND_SHOT_LEN*2*SND_SHOT_PER/FRAME_CLOCKS+2,0
+        dc.w    SND_SHOT_LEN,SND_SHOT_PER,40,3,SND_SHOT_LEN*2*SND_SHOT_PER/FRAME_CLOCKS+2,0
         dc.l    snd_split-sfx_table
-        dc.w    SND_SPLIT_LEN,SND_SPLIT_PER,56,-1,SND_SPLIT_LEN*2*SND_SPLIT_PER/FRAME_CLOCKS+2,0
+        dc.w    SND_SPLIT_LEN,SND_SPLIT_PER,56,2,SND_SPLIT_LEN*2*SND_SPLIT_PER/FRAME_CLOCKS+2,0
         dc.l    snd_boom-sfx_table
-        dc.w    SND_BOOM_LEN,SND_BOOM_PER,52,-1,SND_BOOM_LEN*2*SND_BOOM_PER/FRAME_CLOCKS+2,0
+        dc.w    SND_BOOM_LEN,SND_BOOM_PER,52,2,SND_BOOM_LEN*2*SND_BOOM_PER/FRAME_CLOCKS+2,0
         dc.l    snd_crash-sfx_table
         dc.w    SND_CRASH_LEN,SND_CRASH_PER,64,2,SND_CRASH_LEN*2*SND_CRASH_PER/FRAME_CLOCKS+2,0
         dc.l    snd_squelch-sfx_table
-        dc.w    SND_SQUELCH_LEN,SND_SQUELCH_PER,36,2,SND_SQUELCH_LEN*2*SND_SQUELCH_PER/FRAME_CLOCKS+2,0
+        dc.w    SND_SQUELCH_LEN,SND_SQUELCH_PER,36,3,SND_SQUELCH_LEN*2*SND_SQUELCH_PER/FRAME_CLOCKS+2,0
 silence:        dc.w    0               ; what a channel loops once its sound is done
-snd_shot:       incbin  "gen/snd_shot.bin"
-snd_split:      incbin  "gen/snd_split.bin"
-snd_boom:       incbin  "gen/snd_boom.bin"
-snd_crash:      incbin  "gen/snd_crash.bin"
-snd_squelch:    incbin  "gen/snd_squelch.bin"
 
 copper:
         dc.w    $008e,$2c81             ; DIWSTRT: the display window, PAL 320x256
@@ -1870,11 +1923,20 @@ cop_lines:
         dc.w    $0180,$0000             ; ...black again
         dc.w    $ffff,$fffe             ; end: wait for a line that never comes
 
-; The back picture goes last: it is 95 KB, and pc-relative addresses only reach 32 KB, so
-; nothing else should have to reach past it. Its address (and the screens') is worked out
+; The back picture goes near the end: it is 95 KB, and pc-relative addresses only reach
+; 32 KB, so nothing should have to reach past it with one. Its address (and the screens') is worked out
 ; once at the start, into back_at and scrs.
         even
 back:           incbin  "gen/back.bin"  ; png2bitmap.py: art/back.png, 3 planes interleaved
+
+; The samples and the tune come after it: only sfx_table's 32-bit offsets reach them.
+snd_shot:       incbin  "gen/snd_shot.bin"
+snd_split:      incbin  "gen/snd_split.bin"
+snd_boom:       incbin  "gen/snd_boom.bin"
+snd_crash:      incbin  "gen/snd_crash.bin"
+snd_squelch:    incbin  "gen/snd_squelch.bin"
+music:          incbin  "gen/music.mod"   ; art/music/*.mod (build.bat says which)
+        even
 
 ; The last long: how much cleared memory this program wants straight after itself.
 ; mkadf.py hands it to the bootblock, which allocates it along with the program.

@@ -24,7 +24,7 @@ Joystick in port 2:
 - up / down: climb and dive
 - fire: shoot (up to 3 shots at once)
 
-In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports for a real pad).
+In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right Ctrl; F12 -> Game ports for a real pad or the cursor keys).
 
 - `build.bat` converts the art, builds `build/wasteroids.adf` and starts it in WinUAE
 - `build.bat norun` builds only
@@ -35,6 +35,7 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
     (WinUAE's FPS is the emulated screen's, always 50: this is the game's own)
   - `-DDEBUG_TRAPS` a crash stops the game and draws what and where as stripes
   - `-DNO_SOUND` silent, everything else the same (to measure what sound costs)
+  - `-DNO_MUSIC` the sound effects without the tune
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
@@ -68,6 +69,11 @@ In WinUAE the joystick is the cursor keys, fire = right Ctrl (F12 -> Game ports 
   (mono or stereo, any rate); `../tools/wav2sample.py` makes each a Paula sample at the rate
   build.bat gives it. These ones are made by `tools/sfx.py` (run it only to make them again).
   Volumes and channels are in `sfx_table` in `src/main.s`.
+- `art/music/*.mod`: the music, a ProTracker MOD (4 channels), played by `src/modplay.s`
+  (effects 0-6, 9, A-F and E1/E2/EA/EB/EC; not finetune, tremolo or the other E effects yet).
+  `set MUSIC=name` before build.bat plays `name.mod` (default `test`, made by
+  `tools/testtune.py`). Keep the melody and bass on channels 1 and 2: sound effects borrow 3
+  and 4.
 - All of them are converted on every build (into `src/gen/`, not in git).
 
 The art now is placeholders made by a script.

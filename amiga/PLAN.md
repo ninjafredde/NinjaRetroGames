@@ -119,6 +119,15 @@ the radio. Code in `wasteroids/`.
    size: audio DMA's 4 slots a line cost the blitter ~2%. A small speed-up in drawing would win
    it back. NGS side: a sound slot (NinjaCrew Sounds -> `art/sounds/<slot>.wav` by sync); the
    converter stays here.
+   **5b (27 Dec, uncommitted):** our own MOD player `src/modplay.s` (ptplayer's header now forbids
+   use with LLM AI, so we wrote one, MIT, and say AI use is welcome). It leaves per-channel
+   state in mod_ch; sound_frame mixes: effects (channels 2-3 now) hold a channel, music resumes
+   at its next note. `../tools/modfile.py` (MOD read/write), `tools/testtune.py` -> test.mod
+   (checked by openmpt123 --info/--render: sounds the same as the game, user 27 Dec). Samples
+   and the tune sit after the back picture (pc-relative reach). Bug found: the player used d3,
+   whose leftover bits went to DMACON and blanked the picture on every note: DMACON writes
+   are masked to 15 now. Stress measure with music: 4/128 at one point (wave 5), else 0; normal
+   play smooth. Next: NinjaMusicStudio `machine: amiga` export (copy of modfile.py), finetune.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's
    memos between waves, an end screen.

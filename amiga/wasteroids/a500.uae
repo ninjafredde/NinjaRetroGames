@@ -14,4 +14,4 @@ fastmem_size=2
 nr_floppies=1
 floppy0type=0
 floppy_speed=100
-joyport1=kbd2
+joyport1=kbd3
