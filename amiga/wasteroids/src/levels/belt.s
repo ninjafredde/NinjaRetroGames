@@ -6,13 +6,14 @@
         include "gen/belt_map.i"        ; MAP_W
         include "gen/belt_back.i"       ; BACK_W, BACK_H, BACK_REPEAT
 
-        LEVEL_HEADER lv,tiles,tile_pal,map,back,back_pal,sky
+        LEVEL_HEADER lv,tiles,tile_pal,map,back,back_pal,sky,bands
 
 ; COLOR00 behind both playfields, 8 lines per colour: deep space, blue, violet, a warm haze low down
 sky:    dc.w    $000,$000,$001,$001,$001,$002,$002,$002
         dc.w    $003,$003,$013,$013,$014,$114,$114,$115
         dc.w    $215,$215,$225,$315,$325,$325,$425,$424
         dc.w    $534,$534,$634,$643,$743,$753,$853,$863
+bands:  PLAIN_BANDS 4                   ; the back picture whole, at a quarter of the speed
 tiles:  incbin  "gen/belt_tiles.bin"    ; png2tiles.py: art/levels/belt/tiles.png
 tile_pal:
         incbin  "gen/belt_tiles_pal.bin"

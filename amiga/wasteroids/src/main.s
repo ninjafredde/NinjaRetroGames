@@ -65,6 +65,12 @@
 ; first 352 pixels again (png2bitmap.py --repeat), so the display can start anywhere in the
 ; first 640 and find 21 words in order: it is never drawn, only pointed at.
 ;
+; The back is pointed at band by band: 32 bands of 8 lines. Before each band (at the end of the
+; line above, once bitplane DMA is done with it) the copper writes the back's 3 plane pointers and
+; BPLCON1 again, so each band can show any 8 lines of the back picture at its own speed. The belt
+; shows its picture whole, every band at 1/4 speed. Open space shows one 640x64 strip of stars
+; in 32 bands at 1/16 to 8/16 speed: far stars crawl, near ones hurry, from 24 KB instead of 95.
+;
 ; HOW THE SCROLLING WORKS
 ; The display shows 320 pixels of each line, fetched from memory by bitplane DMA. To move the
 ; picture by whole words (16 pixels) we point the DMA 2 bytes further along; to move it by the
@@ -153,7 +159,6 @@ LINE_W          = PLANE_W*PLANES        ; bytes per display line, all planes
 FETCH           = 21*2                  ; bytes the DMA fetches per plane per line
 MODULO          = LINE_W-FETCH          ; bytes skipped after each fetch: to the next line's plane
 
-BACK_SHIFT      = 2                     ; the back moves at 1/4 of the front's speed (>> 2)
 
 SCREEN_SIZE     = LINE_W*LINES          ; 67,584 bytes
 SCREEN_PAD      = LINE_W                ; a spare line above and below each screen: a rock
@@ -1123,7 +1128,7 @@ update_sprites:
         bne.s   .prio
 .behind:
         moveq   #$0020,d1               ; ...or, in the bay or the tube, behind its hull (the
-.prio:  lea     cop_lines+(DIL_Y+1)*COP_LINE+2(pc),a0 ; front playfield in front of all sprites)
+.prio:  lea     cop_lines+DIL_COP+2(pc),a0 ; front playfield in front of all sprites)
         move.w  d1,(a0)
         lea     cop_sprites+2(pc),a3
         cmp.w   #DK_AWAY,d0             ; no ship while it's aboard,
@@ -1381,8 +1386,9 @@ point_sprite:
 
 ; ---------------------------------------------------------------------------
 ; Point the copper list at the view, for both playfields: bitplane pointers at the right
-; column, and BPLCON1's delays for the pixels in between.
-;   x      = the layer's position in pixels (the back's is the front's / 4)
+; column, and BPLCON1's delays for the pixels in between. The back is set band by band, each
+; band at its own speed (the level's band table), in the copper's band blocks (build_copper).
+;   x      = the layer's position in pixels (a back band's is the front's * its speed / 16)
 ;   column = x / 16          the DMA starts at column (column mod columns-before-it-repeats)
 ;   delay  = 15 - x mod 16   the picture moves right by the delay: more x, less delay
 ; The pointers sit in the copper list in plane order: BPL1 (front 0), BPL2 (back 0),
@@ -1390,7 +1396,7 @@ point_sprite:
 scroll_copper:                          ; a5 = the screen to show
         move.l  SCR_VIEW(a5),d0
         lsr.l   #3,d0                   ; 1/8 pixels -> pixels
-        bsr.s   .delay
+        bsr     .delay
         move.w  d2,d5                   ; front delay: BPLCON1 bits 0-3
         lsr.l   #4,d0                   ; pixels -> column
         divu    #RING,d0                ; remainder in the high word
@@ -1400,26 +1406,55 @@ scroll_copper:                          ; a5 = the screen to show
         adda.w  d0,a1
         lea     cop_planes+2(pc),a0     ; BPL1PT
         move.l  #PLANE_W,d3
-        bsr.s   .pointers
+        bsr     .pointers
 
-        move.l  SCR_VIEW(a5),d0
-        lsr.l   #3+BACK_SHIFT,d0        ; the back's position in pixels
-        bsr.s   .delay
-        lsl.w   #4,d2                   ; back delay: BPLCON1 bits 4-7
-        or.w    d2,d5
-        lsr.l   #4,d0
-        divu    lv+LV_BACK_COLS(pc),d0
+        move.l  SCR_VIEW(a5),d0         ; the back, band by band (each its own speed):
+        lsr.l   #3,d0                   ; x mod 16 back widths, so that x * speed / 16 comes
+        divu    lv+LV_BACK_LOOP(pc),d0  ; out the same, round the back's loop, as the whole x
+        clr.w   d0                      ; would (and fits a mulu)
         swap    d0
-        add.w   d0,d0
-        move.l  lv+LV_BACK(pc),a1
-        adda.w  d0,a1
-        lea     cop_planes+8+2(pc),a0   ; BPL2PT
+        move.l  lv+LV_BANDS(pc),a2
+        lea     cop_lines+BB_CON1(pc),a0 ; band 0's block: BPLCON1's value
+        move.w  lv+LV_BACK_COLS(pc),d4
         moveq   #0,d3
         move.w  lv+LV_BACK_PLANE_W(pc),d3
-        bsr.s   .pointers
-
-        lea     cop_scroll+2(pc),a0
-        move.w  d5,(a0)
+        moveq   #BANDS-1,d7
+.band:  move.w  d0,d1
+        mulu    BAND_SPEED(a2),d1       ; its position: x * speed / 16, + where it starts
+        lsr.l   #4,d1
+        add.w   BAND_X(a2),d1
+        moveq   #15,d2                  ; its delay, as for the front
+        and.w   d1,d2
+        eor.w   #15,d2
+        lsl.w   #4,d2                   ; back delay: BPLCON1 bits 4-7, the front's in 0-3
+        or.w    d5,d2
+        move.w  d2,(a0)
+        lsr.w   #4,d1                   ; its column, round the loop
+        divu    d4,d1
+        swap    d1
+        add.w   d1,d1
+        move.l  BAND_LINE(a2),d2        ; its lines' address (level_setup)
+        add.w   d1,d2                   ; (no carry: a word add can't cross 64 KB here...)
+        bcc.s   .no_carry
+        add.l   #$10000,d2              ; (...except when it does)
+.no_carry:
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1(a0)    ; BPL2PTH
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1+4(a0)  ; BPL2PTL
+        add.l   d3,d2                   ; the next plane
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1+8(a0)  ; BPL4PTH
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1+12(a0)
+        add.l   d3,d2
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1+16(a0) ; BPL6PTH
+        swap    d2
+        move.w  d2,BB_PT-BB_CON1+20(a0)
+        lea     BAND_SIZE(a2),a2
+        lea     BAND_BLOCK+BAND_H*COP_LINE(a0),a0 ; the next band's block
+        dbf     d7,.band
         rts
 
 .delay: moveq   #15,d1                  ; d2 = 15 - (d0 mod 16)
@@ -1654,8 +1689,8 @@ draw_dil:
         moveq   #DIL_WORDS,d2
         moveq   #DIL_H,d3
         move.l  #DIL_BYTES/2,d4
-        bra     draw_bob
-.none:  rts
+        bsr     draw_bob
+.none:                                  ; then on into draw_rocks: the rocks in front of it
 
 ; ---------------------------------------------------------------------------
 ; Every rock, explosion and all, as a bob on screen a5, if it's near the display.
@@ -2556,8 +2591,19 @@ random:
 ; WAIT and a COLOR00 for the sky behind the tiles (as in step 0). The level's part (its colours,
 ; its sky, the back's modulo) level_copper fills in.
 ; Each line: a spare instruction (a no-op, or the "end of line 255" wait), WAIT, MOVE COLOR00.
+; Before each band of the back (BAND_H lines), a band block: WAIT for the end of the line
+; before, then BPLCON1 and the back's 3 plane pointers.
 COP_LINE        = 12
 COP_SKY         = 10                    ; a line's COLOR00 value
+BAND_BLOCK      = 32
+BB_CON1         = 6                     ; a band block's BPLCON1 value
+BB_PT           = 10                    ; its BPL2PTH value (PTL 4 on, the next plane 8 on)
+COP_SIZE        = LINES*COP_LINE+BANDS*BAND_BLOCK
+DIL_COP         = (DIL_Y+1)*COP_LINE+((DIL_Y+1)/BAND_H+1)*BAND_BLOCK ; line DIL_Y+1's entry
+DIL_COP_END     = (DIL_Y+DIL_H+1)*COP_LINE+((DIL_Y+DIL_H+1)/BAND_H+1)*BAND_BLOCK
+        ifne    LINES-BANDS*BAND_H
+        fail    "the bands must fill the display"
+        endif
 
 build_copper:
         lea     ship_palette+2(pc),a0   ; sprite colours 17-31
@@ -2568,9 +2614,26 @@ build_copper:
         dbf     d7,.scol
 
         lea     cop_lines(pc),a0
-        move.w  #FIRST_LINE,d0
+        move.w  #FIRST_LINE,d0          ; the beam's line
+        moveq   #0,d2                   ; the display's, 0-255
         move.w  #LINES-1,d7
-.line:  cmp.w   #$100,d0
+.line:  moveq   #BAND_H-1,d1            ; a band starts: its block first, at the end of the
+        and.w   d2,d1                   ; line before (bitplane DMA is done with that line by
+        bne.s   .entry                  ; then; the new pointers count from the next)
+        move.w  d0,d1
+        subq.w  #1,d1
+        lsl.w   #8,d1
+        or.w    #$df,d1
+        move.w  d1,(a0)+                ; WAIT line-1, $de
+        move.w  #$fffe,(a0)+
+        move.l  #$01020000,(a0)+        ; BPLCON1: the delays (scroll_copper)
+        move.l  #$00e40000,(a0)+        ; BPL2PTH/L, BPL4PTH/L, BPL6PTH/L: the back's planes
+        move.l  #$00e60000,(a0)+
+        move.l  #$00ec0000,(a0)+
+        move.l  #$00ee0000,(a0)+
+        move.l  #$00f40000,(a0)+
+        move.l  #$00f60000,(a0)+
+.entry: cmp.w   #$100,d0
         bne.s   .spare
         move.l  #$ffdffffe,(a0)+        ; wait for the end of line 255
         bra.s   .wait
@@ -2582,10 +2645,11 @@ build_copper:
         move.w  #$fffe,(a0)+
         move.l  #$01800000,(a0)+        ; COLOR00 = the sky (level_copper)
         addq.w  #1,d0
+        addq.w  #1,d2
         dbf     d7,.line
-        lea     cop_lines+(DIL_Y+1)*COP_LINE(pc),a0 ; on the Dilettante's lines, its spare
+        lea     cop_lines+DIL_COP(pc),a0 ; on the Dilettante's lines, their spare
         move.l  #$01040024,(a0)         ; instructions set BPLCON2: the ship's priority there
-        move.l  #$01040024,DIL_H*COP_LINE(a0) ; (update_sprites), then as before below
+        move.l  #$01040024,DIL_COP_END-DIL_COP(a0) ; (update_sprites), then as before below
         rts
 
 ; The level's colours into the copper list: the tiles' (front colours 1-7; 0 is see-through),
@@ -2605,17 +2669,16 @@ level_copper:
 .bcol:  move.w  (a0)+,(a1)
         addq.l  #4,a1
         dbf     d7,.bcol
-        move.l  lv+LV_SKY(pc),a0
-        lea     cop_lines+COP_SKY(pc),a1
-        moveq   #0,d0                   ; display line 0-255
-        move.w  #LINES-1,d7
-.sky:   move.w  d0,d1
-        lsr.w   #3,d1
-        add.w   d1,d1
-        move.w  (a0,d1.w),(a1)
+        move.l  lv+LV_SKY(pc),a0        ; the sky: a colour a band
+        lea     cop_lines+BAND_BLOCK+COP_SKY(pc),a1
+        moveq   #BANDS-1,d6
+.band:  move.w  (a0)+,d0
+        moveq   #BAND_H-1,d7
+.sky:   move.w  d0,(a1)
         lea     COP_LINE(a1),a1
-        addq.w  #1,d0
         dbf     d7,.sky
+        lea     BAND_BLOCK(a1),a1       ; past the next band's block
+        dbf     d6,.band
         move.w  lv+LV_BACK_PLANE_W(pc),d0 ; BPL2MOD: one line of all 3 planes, less the fetch
         mulu    #PLANES,d0
         sub.w   #FETCH,d0
@@ -2678,7 +2741,20 @@ level_setup:
         move.w  (a0)+,(a1)+             ; LV_BACK_PLANE_W
         move.w  lv+LV_MAP_W(pc),d0
         lsl.w   #4,d0
-        move.w  d0,(a1)                 ; LV_LEVEL_W
+        move.w  d0,(a1)+                ; LV_LEVEL_W
+        move.w  lv+LV_BACK_COLS(pc),d0
+        lsl.w   #8,d0
+        move.w  d0,(a1)                 ; LV_BACK_LOOP: 16 widths of the back, in pixels
+        move.l  lv+LV_BANDS(pc),a0      ; each band's first line made its address
+        move.w  lv+LV_BACK_PLANE_W(pc),d1
+        mulu    #PLANES,d1              ; a line of the back, all planes
+        moveq   #BANDS-1,d7
+.band:  move.l  BAND_LINE(a0),d0
+        mulu    d1,d0
+        add.l   lv+LV_BACK(pc),d0
+        move.l  d0,BAND_LINE(a0)
+        addq.l  #BAND_SIZE,a0
+        dbf     d7,.band
         bsr     set_view_lx
         bra     level_copper
 
@@ -2825,8 +2901,7 @@ copper:
         dc.w    $0108,MODULO            ; BPL1MOD: odd planes (front) skip to their next line
 cop_back_mod:
         dc.w    $010a,0                 ; BPL2MOD: even planes (back) (level_copper)
-cop_scroll:
-        dc.w    $0102,$0000             ; BPLCON1: the delay (scroll_copper)
+        dc.w    $0102,$0000             ; BPLCON1 (the band blocks set it)
 cop_planes:
         dc.w    $00e0,0,$00e2,0         ; BPL1PTH/L: front plane 0 (scroll_copper)
         dc.w    $00e4,0,$00e6,0         ; BPL2PTH/L: back plane 0
@@ -2856,7 +2931,7 @@ cop_sprite_colours:
         dc.w    $01ba,0,$01bc,0,$01be,0
         dc.w    $0180,$0000             ; COLOR00 black above the display
 cop_lines:
-        dcb.b   LINES*COP_LINE,0        ; the sky (build_copper)
+        dcb.b   COP_SIZE,0              ; the lines and the bands (build_copper)
         dc.w    $2c07,$fffe             ; after the last line (300 = $12c)...
         dc.w    $0180,$0000             ; ...black again
         dc.w    $ffff,$fffe             ; end: wait for a line that never comes

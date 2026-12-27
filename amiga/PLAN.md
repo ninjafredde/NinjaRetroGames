@@ -192,7 +192,19 @@ the radio. Code in `wasteroids/`.
    Found on the way: back from a picture, the screens were drawn again while one was on show, so
    for a few frames old memory showed through (the track buffer, the last level). `game_back`
    draws screen 1 first while the picture is still up, switches, then draws screen 0 out of sight.
-   Next: 7c, stars in copper bands behind open space (its back picture goes).
+   **7c star bands** (27 Dec): the back is always shown in 32 bands of 8 lines: before each, at
+   the end of the line above (hpos $de, after DDFSTOP's last fetch), a 32-byte copper block writes
+   BPLCON1 and BPL2/4/6PT. Each level has a band table (speed in 1/16ths, x start, line in its back
+   picture; level_setup turns the line into an address). scroll_copper: x mod 16 back widths, then
+   per band pos = x * speed / 16 + start, delay and column as for the front. The belt =
+   `PLAIN_BANDS 4`; open space = a 640x64 star strip (tools/stars.py, 8 rows far to near, 24 KB)
+   in 32 bands at 1/16-8/16, each row in 4 bands at different starts. Space level 99 KB -> 28 KB.
+   SHOW_LATE: 0 missed frames with rocks about. Proved with a one-row test frame (all bands on the
+   same row: same speeds line up, eight columns).
+   Found on the way: since 6c the rocks weren't drawn at all (render called draw_dil, which never
+   went on into draw_rocks); they flew, hit and were hit unseen, and the belt's painted distant rocks
+   hid it. Fixed: draw_dil falls through into draw_rocks.
+   Next: 7d, a level over a planet (ground only).
 8. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 

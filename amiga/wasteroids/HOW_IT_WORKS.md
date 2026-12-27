@@ -71,7 +71,8 @@ From the back to the front:
           ├──────────────────────────────────────────┤
           │ playfield 1: tiles + rocks (8 colours)    │   scrolls at full speed
           ├──────────────────────────────────────────┤
-          │ playfield 2: the painted belt (8 colours) │   scrolls at 1/4 speed: parallax
+          │ playfield 2: the painted belt (8 colours) │   scrolls at 1/4 speed: parallax (in open
+          │                                           │   space: stars, 32 bands, 8 speeds)
           ├──────────────────────────────────────────┤
   back    │ the copper's sky: one colour per line     │   a gradient, costs nothing
           └──────────────────────────────────────────┘
@@ -383,9 +384,31 @@ Back from a picture, both screens have to be drawn again, which takes a few fram
 one on show would let you see old memory for a moment, so the game draws the hidden one first
 while the picture is still up, switches to it, and then draws the other out of sight.
 
-Open space is still a stand-in: an empty map, with the belt's back picture behind. Next it gets
-stars in bands, each band moving at its own speed (the copper changes the back's position line
-by line), which costs far less memory than a picture.
+### Stars in bands
+
+Open space has no terrain, so the depth has to come from the stars. The back playfield isn't
+pointed at once a frame any more but 32 times, once for each band of 8 lines. Before each band
+starts, at the end of the line above (when the chips have finished fetching that line), the
+copper writes the back's three bitplane pointers and its scroll delay again. So every band can
+show any 8 lines of the back picture, scrolled to its own position.
+
+Open space's back picture is a strip of stars only 64 lines tall (`art/levels/space/stars.png`,
+drawn by `tools/stars.py`): eight rows, from many dim stars to a few bright ones with a glint.
+Each band shows one of those rows, at a speed to match: the dimmest at 1/16 of the front's speed,
+the brightest at 8/16. Each row shows in four bands, each starting at a different place along
+the strip, so you don't notice they are the same. 24 KB of stars instead of a 95 KB picture, and
+the level loads in about 1.5 seconds.
+
+![Open space: stars at eight speeds, and rocks](docs/space.png)
+
+The belt uses the same machinery the plain way: every band at a quarter of the speed, showing
+its picture's lines in order. One copy of the code does both, and a level only says how its
+bands move. Working out 32 positions costs a little time each frame; the game still never misses
+a frame (checked with `-DSHOW_LATE`, rocks flying).
+
+Proving it took a test frame. With every band pointed at the same row of stars and no offsets,
+the only difference between bands is their speed, so bands of the same speed should line up and
+the others fan out. They do: eight columns of stars, one per speed.
 
 ## How it's built
 

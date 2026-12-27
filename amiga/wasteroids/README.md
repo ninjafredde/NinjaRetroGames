@@ -9,9 +9,12 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 
 ## Now: step 7, levels
 The game has levels, each a file on the disk that loads while the captain's memo types out:
-waves 1-2 in open space (no terrain, only the rocks), then the asteroid belt from wave 3. Each
-level brings its own tiles, map, back picture, colours and sky. Next: stars in bands at different
-speeds behind open space, then a level over a planet.
+waves 1-2 in open space, then the asteroid belt from wave 3. Each level brings its own tiles,
+map, back picture, colours, sky and **bands**: the back is shown in 32 bands of 8 lines, each at
+its own speed. Open space has no terrain, only rocks in front of stars in bands from 1/16 to
+8/16 of the front's speed. Next: a level over a planet.
+
+![Open space: stars at eight speeds](docs/space.png)
 
 ## Step 6, the game around it
 The game opens on the title picture with the theme playing; fire starts a game. The mothership
@@ -70,6 +73,11 @@ Each level is a source file, `src/levels/<level>.s`, and a folder of art, `art/l
 build.bat converts the art, assembles each level file on its own (a header, then the data:
 `src/level.i` says what's in it) and puts it on the disk. Which waves each level lasts is the
 `levels` table in `src/main.s`. Now: `space` (waves 1-2) and `belt` (wave 3 on).
+- The back's bands: each level's `.s` file has a table of 32 (speed in sixteenths of the front's,
+  where along the picture it starts, which line of the picture it shows). `PLAIN_BANDS 4` is the
+  whole picture at a quarter of the speed, like the belt.
+- `art/levels/space/stars.png`: open space's back, a 640x64 strip of stars in eight 8-line rows,
+  far to near; `tools/stars.py` draws it (run it only to draw it again).
 - `art/levels/belt/tiles.png`: the tiles, 16x16 each, side by side. An **indexed** PNG of 8
   colours (Photoshop: Image -> Mode -> Indexed Color). Colour 0 is see-through: the sky shows
   there. The palette in the PNG is the game's palette (rounded to the Amiga's 16 steps per gun).
@@ -82,7 +90,7 @@ build.bat converts the art, assembles each level file on its own (a header, then
   see-through (the sky). It loops sideways, so its right edge should join its left.
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
   Open space borrows it for now.
-- The sky (32 colours, 8 lines each, top to bottom) is in the level's `.s` file.
+- The sky (32 colours, one per band, top to bottom) is in the level's `.s` file.
 - `art/title.iff`: the title picture, an IFF ILBM of 320x256 in 32 colours (5 planes), as
   Deluxe Paint or NinjaGameStudio's Amiga pictures save it. `../tools/iff2bitmap.py` unpacks it.
   It also comes from NinjaGameStudio (my own studio, on my network): its Platform pictures

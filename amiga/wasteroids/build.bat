@@ -47,6 +47,7 @@ python "%T%\png2tiles.py" art\levels\belt\tiles.png -o src\gen\belt_tiles --plan
 python tools\map2bin.py art\levels\belt\map.txt -o src\gen\belt_map || exit /b 1
 python "%T%\png2bitmap.py" art\levels\belt\back.png -o src\gen\belt_back --sym BACK --planes 3 --repeat 352 || exit /b 1
 python tools\map2bin.py art\levels\space\map.txt -o src\gen\space_map || exit /b 1
+python "%T%\png2bitmap.py" art\levels\space\stars.png -o src\gen\space_stars --sym BACK --planes 3 --repeat 352 || exit /b 1
 %VASM% -Isrc -o src\gen\level_space.bin src\levels\space.s || exit /b 1
 %VASM% -Isrc -o src\gen\level_belt.bin src\levels\belt.s || exit /b 1
 
