@@ -33,6 +33,8 @@ python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --f
 python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || exit /b 1
 python "%T%\png2bob.py" art\dilettante.png -o src\gen\dilettante --sym DIL --frame 160 || exit /b 1
 python "%T%\iff2bitmap.py" art\title.iff -o src\gen\title --sym TITLE --planes 5 || exit /b 1
+python "%T%\iff2bitmap.py" art\memo.iff -o src\gen\memo --sym MEMO --planes 5 --top 40 --lines 192 || exit /b 1
+python tools\memos2bin.py art\memos.txt art\font.txt -o src\gen\memos || exit /b 1
 if not defined MUSIC set MUSIC=theme
 copy /y art\music\%MUSIC%.mod src\gen\music.mod >nul || exit /b 1
 python "%T%\wav2sample.py" art\sounds\shot.wav -o src\gen\snd_shot --sym SND_SHOT --rate 11025 --normalise || exit /b 1
@@ -41,9 +43,12 @@ python "%T%\wav2sample.py" art\sounds\boom.wav -o src\gen\snd_boom --sym SND_BOO
 python "%T%\wav2sample.py" art\sounds\crash.wav -o src\gen\snd_crash --sym SND_CRASH --rate 7000 --normalise || exit /b 1
 python "%T%\wav2sample.py" art\sounds\squelch.wav -o src\gen\snd_squelch --sym SND_SQUELCH --rate 11025 --normalise || exit /b 1
 
+rem the data files on the disk, after the game: the game loads them itself (trackload.s)
+set DATA=--data TITLE=src\gen\title.bin --data MEMO=src\gen\memo.bin
+python "%T%\mkadf.py" --layout src\gen\disk.i %DATA% || exit /b 1
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -o build\boot.bin src\boot.s || exit /b 1
 "%T%\vasm\vasmm68k_mot.exe" -quiet -m68000 -Fbin -pic -Isrc %DEFS% -o build\game.bin src\main.s || exit /b 1
-python "%T%\mkadf.py" build\boot.bin build\game.bin -o build\wasteroids.adf || exit /b 1
+python "%T%\mkadf.py" build\boot.bin build\game.bin -o build\wasteroids.adf %DATA% || exit /b 1
 
 if /i "%1"=="norun" exit /b 0
 set KICK=-s kickstart_rom_file=:AROS

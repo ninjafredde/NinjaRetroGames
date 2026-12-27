@@ -7,7 +7,8 @@ the radio. Code in `wasteroids/`.
 
 ## Target
 
-- **Amiga 500, OCS, PAL 50 Hz, 512 KB chip RAM** (512 KB slow RAM allowed for data, never needed for graphics).
+- **Amiga 500, OCS, PAL 50 Hz, a bare 512 KB** (decided 27 Dec: no trapdoor RAM needed, ever.
+  The point is to learn to fit it all: what doesn't fit is loaded from the disk, or simplified).
 - Boots from its own disk (trackloader, no AmigaDOS) and takes over the hardware.
   Kickstart barely matters: it boots on the free AROS ROM that WinUAE ships with.
   **Found in step 0:** AROS on a 68000 hangs (grey screen) with *any* floppy inserted unless the
@@ -156,8 +157,29 @@ the radio. Code in `wasteroids/`.
    in from behind -> the ship slides out of the nose tube -> the player flies, it falls back. The
    ship goes behind the hull by BPLCON2 = $0020 set in the copper's spare slot on the
    Dilettante's lines only. A new game starts with the launch. `-DSLOW_DOCK` to watch.
-   Next: the captain's memos (cutscene pictures), an end screen, the studio's Dilettante.
-7. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
+   **6d memos** (27 Dec): `art/memos.txt` (one per wave, wave 1 = briefing; Josef's voice from
+   the NinjaStory voice sheet) + `art/font.txt` (the Game Boy font) -> `tools/memos2bin.py`; the
+   memo screen = `art/memo.iff` lines 40-231 (iff2bitmap `--top/--lines`) + a 1-plane text panel
+   switched in by the copper at line 192; shown in DK_PAUSE, types out, fire = all / close; the
+   squelch moved here. Stand-in picture: the Dilettante cutscene.
+   Next: Josef on the bridge (NGS picture slot `memo` -> art/memo.iff), Jimmie's comms box on a
+   lost ship ("Nooooo!", StarFox style), an end screen, the studio's Dilettante.
+7. **Levels, in 512 KB.** Each level its own scenery: tiles + map, back picture, colours, copper
+   sky, waves. Level 1 open space (no terrain, stars in copper bands at several speeds), level 2
+   the belt we have, level 3 cruising over a planet (ground only, mountains in bands, maybe a
+   line-scrolled floor). Too much for memory at once: loaded from the disk between levels,
+   while the memo shows.
+   **7a trackloader** (27 Dec): `src/trackload.s`: CIA-B drives the drive (motor latched on select,
+   step/dir, side), Paula's disk DMA reads $1900 words after the $4489 sync, MFM odd/even decode
+   with both checksums, retries; calls tl_hook once a frame while it waits (the tune plays on).
+   `mkadf.py --data NAME=file` puts data files from block 882 on, `--layout` writes
+   `gen/disk.i` (DISK_<NAME>_BLOCK/_BLOCKS) before the game is assembled. The title and the
+   memo's picture now come off the disk into the game's screen memory (not on show then; the
+   screens are drawn again after): game.bin 254 KB -> 165 KB. Measured (`-DLOAD_STATS`): every
+   track read once, ~13 frames a track (a turn is 10), ~0.4 s motor spin-up a load: ~18 KB/s.
+   Faster later if needed: decode one track while the next is read.
+   Next: the level table, then level 1.
+8. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 
 ## Art from NinjaGameStudio (after steps 1-4)

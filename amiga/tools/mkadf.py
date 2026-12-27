@@ -9,6 +9,8 @@ An .adf is the floppy's 901,120 bytes in order: 80 cylinders x 2 sides x 11 sect
                       reads it straight off the disk.
     block 880         the root block of an empty AmigaDOS (OFS) volume, and
     block 881         its bitmap, with the game's blocks marked as used.
+    blocks 882-...    data files the game loads itself, later, with its own trackloader
+                      (--data NAME=file, in order, each from a whole block).
 
 The empty volume is there because a disk that says 'DOS' is expected to have one: AROS hangs
 on a disk without it, and Workbench calls it unreadable. Its name is the disk's name.
@@ -20,7 +22,12 @@ the disk); that goes in the long before, so the boot code can ask for both at on
 carry wrapped round into bit 0, store the sum inverted (NOT) at offset 4. Root and bitmap
 block checksums: add up the longs (plain 32-bit wrap) and store minus the sum.
 
-    python mkadf.py boot.bin game.bin -o disk.adf [--name WASTEROIDS]
+    python mkadf.py boot.bin game.bin -o disk.adf [--name WASTEROIDS] [--data TITLE=title.bin ...]
+    python mkadf.py --layout disk.i --data TITLE=title.bin ...
+
+--layout writes only where the data files go, for the assembler, before the game is built:
+DISK_<NAME>_BLOCK (first block), DISK_<NAME>_BLOCKS, DISK_<NAME>_SIZE (bytes). The same --data
+list in the same order gives the same places when the disk is made.
 """
 import argparse
 import datetime
@@ -33,6 +40,7 @@ BOOT_SIZE = 1024
 SECTOR = 512
 ROOT = 880                       # the middle of the disk, where AmigaDOS keeps it
 BITMAP = 881
+DATA = BITMAP + 1                # data files from here
 
 
 def boot_checksum(block: bytes) -> int:
@@ -88,7 +96,29 @@ def bitmap_block(used: set) -> bytearray:
     return b
 
 
-def make_adf(boot: bytes, game: bytes, name: str = "WASTEROIDS") -> bytes:
+def layout(data):
+    """[(name, bytes)] -> [(name, first block, blocks, size)], one after the other from DATA."""
+    out, block = [], DATA
+    for name, blob in data:
+        n = max(1, (len(blob) + SECTOR - 1) // SECTOR)
+        out.append((name, block, n, len(blob)))
+        block += n
+    if block > BLOCKS:
+        sys.exit(f"the data files need blocks {DATA}-{block - 1}: the disk ends at {BLOCKS - 1}")
+    return out
+
+
+def read_data(args):
+    data = []
+    for item in args or []:
+        name, sep, path = item.partition("=")
+        if not sep or not name.isidentifier():
+            sys.exit(f"--data {item}: NAME=file wanted")
+        data.append((name.upper(), open(path, "rb").read()))
+    return data
+
+
+def make_adf(boot: bytes, game: bytes, name: str = "WASTEROIDS", data=()) -> bytes:
     if len(boot) > BOOT_SIZE:
         sys.exit(f"bootblock is {len(boot)} bytes, the most is {BOOT_SIZE}")
     if boot[:3] != b"DOS":
@@ -114,25 +144,41 @@ def make_adf(boot: bytes, game: bytes, name: str = "WASTEROIDS") -> bytes:
     disk[BOOT_SIZE:BOOT_SIZE + len(game)] = game
     when = datetime.datetime.now()
     disk[ROOT * SECTOR:(ROOT + 1) * SECTOR] = root_block(name, when)
-    disk[BITMAP * SECTOR:(BITMAP + 1) * SECTOR] = bitmap_block(set(game_blocks) | {ROOT, BITMAP})
+    used = set(game_blocks) | {ROOT, BITMAP}
+    for (fname, first, n, size), (_, blob) in zip(layout(data), data):
+        disk[first * SECTOR:first * SECTOR + size] = blob
+        used |= set(range(first, first + n))
+    disk[BITMAP * SECTOR:(BITMAP + 1) * SECTOR] = bitmap_block(used)
     return bytes(disk)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("boot", help="assembled bootblock (raw binary, at most 1024 bytes)")
-    ap.add_argument("game", help="assembled game (raw binary, position independent)")
-    ap.add_argument("-o", "--out", required=True, help="the .adf to write")
+    ap.add_argument("boot", nargs="?", help="assembled bootblock (raw binary, at most 1024 bytes)")
+    ap.add_argument("game", nargs="?", help="assembled game (raw binary, position independent)")
+    ap.add_argument("-o", "--out", help="the .adf to write")
     ap.add_argument("--name", default="WASTEROIDS", help="the disk's name (default WASTEROIDS)")
+    ap.add_argument("--data", action="append", metavar="NAME=FILE", help="a data file for the game's loader")
+    ap.add_argument("--layout", metavar="FILE.i", help="only write where the data files go")
     a = ap.parse_args()
+    data = read_data(a.data)
 
+    if a.layout:
+        with open(a.layout, "w") as f:
+            f.write("; mkadf.py --layout: where the data files are on the disk\n")
+            for name, first, n, size in layout(data):
+                f.write(f"DISK_{name}_BLOCK = {first}\nDISK_{name}_BLOCKS = {n}\nDISK_{name}_SIZE = {size}\n")
+        return
+    if not (a.boot and a.game and a.out):
+        ap.error("boot, game and -o are needed to make a disk")
     boot = open(a.boot, "rb").read()
     game = open(a.game, "rb").read()
-    disk = make_adf(boot, game, a.name)
+    disk = make_adf(boot, game, a.name, data)
     open(a.out, "wb").write(disk)
-    used = BOOT_SIZE + len(game)
+    used = BOOT_SIZE + len(game) + sum(n * SECTOR for _, _, n, _ in layout(data))
     bss = struct.unpack(">I", game[-4:])[0]
-    print(f"{a.out}: game {len(game):,} bytes + {bss:,} cleared, disk {used * 100 / DISK_SIZE:.1f}% used")
+    files = f", {len(data)} data files" if data else ""
+    print(f"{a.out}: game {len(game):,} bytes + {bss:,} cleared{files}, disk {used * 100 / DISK_SIZE:.1f}% used")
 
 
 if __name__ == "__main__":

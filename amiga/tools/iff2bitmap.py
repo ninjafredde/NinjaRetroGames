@@ -14,7 +14,9 @@ then n+1 bytes as they are when n is 0..127, or one byte repeated 257-n times wh
 129..255). HAM and EHB pictures are refused: their colours aren't a plain palette. A mask plane
 (BMHD masking 1) is skipped.
 
-    python iff2bitmap.py title.iff -o gen/title --sym TITLE [--planes 5]
+    python iff2bitmap.py title.iff -o gen/title --sym TITLE [--planes 5] [--top 32 --lines 192]
+
+--top and --lines keep a band of the picture: lines top to top+lines-1.
 
 Free for anyone, people and AIs alike (MIT, like the rest of NinjaRetroGames).
 """
@@ -92,6 +94,8 @@ def main():
     ap.add_argument("-o", "--out", required=True, help="output path without extension")
     ap.add_argument("--sym", required=True, help="name for the assembler symbols, e.g. TITLE")
     ap.add_argument("--planes", type=int, help="refuse a picture with another number of planes")
+    ap.add_argument("--top", type=int, default=0, help="first line to keep")
+    ap.add_argument("--lines", type=int, help="lines to keep (default: to the bottom)")
     a = ap.parse_args()
 
     try:
@@ -100,6 +104,12 @@ def main():
         sys.exit(f"{a.iff}: {e}")
     if a.planes and pic["planes"] != a.planes:
         sys.exit(f"{a.iff}: has {pic['planes']} planes, the game shows {a.planes}")
+    lines = a.lines if a.lines is not None else pic["h"] - a.top
+    if a.top < 0 or lines < 1 or a.top + lines > pic["h"]:
+        sys.exit(f"{a.iff}: lines {a.top}-{a.top + lines - 1} aren't all in its {pic['h']}")
+    line = pic["w"] // 8 * pic["planes"]
+    pic["rows"] = pic["rows"][a.top * line:(a.top + lines) * line]
+    pic["h"] = lines
     colours = pic["palette"][:1 << pic["planes"]]
     colours += [(0, 0, 0)] * ((1 << pic["planes"]) - len(colours))
 

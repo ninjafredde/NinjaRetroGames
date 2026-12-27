@@ -212,6 +212,24 @@ counter at the top stays in front of the terrain.
 The Dilettante here is a placeholder drawn by a script (`tools/dilettante.py`), until the
 studio draws it side on from the Library.
 
+## The captain's memos
+
+Once the ship is aboard, Captain Josef has a word: a picture on the top 192 lines in 32 colours,
+and below it a panel where his memo types out, a letter every other frame. Fire shows it all at
+once, fire again and the game carries on. A briefing comes before wave 1 too.
+
+It is a screen of its own, like the title: its own copper list, the game's screens left as they
+are underneath. The copper list does a trick halfway down. At the end of the picture's last line
+it switches the display from five bitplanes to one and points that one at the text panel, a
+plain 320x64 bitmap the game draws letters into. Then it changes colour 1 from amber to pale
+after the heading's row. So the panel costs 2.5 KB, not the 12 KB five planes would.
+
+The memos are a text file anyone can edit (`art/memos.txt`), written in the voice of the Waste
+of Space stories: a bombastic captain and a flat last line. The font is our own 8x8 one from the
+Game Boy game, turned into bytes by the same converter that checks every letter is in it.
+
+![The captain's memo, with the Dilettante standing in for Josef](docs/memo.png)
+
 ![Wave 5](docs/wave.png)
 
 ## The time budget
@@ -311,6 +329,35 @@ playfields, its own 32 colours, no sprites. It goes on show first, the game buil
 behind it, and the theme starts. Fire starts wave 1: the copper switches to the game's list at
 the top of a frame, and the tune plays on without a break.
 
+## Loading from the disk, without the OS
+
+The game is meant for a bare 512 KB Amiga 500, and it's already a tight fit. The two screens
+alone are 155 KB, the back picture 95 KB. The title (51 KB) and the memo's picture (38 KB) are
+only looked at for seconds, so they don't live in memory. They stay on the disk and are read
+when needed, straight into the game's own screen memory: while a picture shows, the game's
+screens aren't on show anyway. Afterwards the game draws its screens again from the map, which
+takes a moment. That alone took the game from 254 KB to 165 KB.
+
+The bootblock could load the game with the OS's floppy driver. After the takeover there is no
+OS, so the game has its own **trackloader** (`src/trackload.s`), as Amiga games did:
+
+1. **Motor on.** One of the CIA chips drives the floppy's control lines. The motor is switched
+   when the drive is selected, so set "motor" first, then select drive 0, then wait for the
+   drive to say it's up to speed.
+2. **Seek.** Each pulse on the step line moves the heads one cylinder. The first time, the game
+   doesn't know where they are, so it steps outwards until the drive reports track 0, and
+   counts from there. A side is picked by choosing the upper or lower head.
+3. **Read a track.** Paula's disk DMA does the reading by itself: it waits for the sync mark
+   ($4489, a pattern of bits real data can never make) and copies a little more than one turn
+   of the disk into memory. A turn takes a fifth of a second.
+4. **Decode.** On the disk every data bit has a clock bit in front of it (MFM), and AmigaDOS
+   stores each piece as its odd bits and then its even bits. Two ANDs, a shift and an OR give
+   the bytes back. Each sector says which track and sector it is and carries two checksums.
+   A bad sector means reading the track again.
+
+While it waits for the drive, the loader plays the next bit of the tune every frame, so the
+music doesn't stop for loading. Measured: about 18 KB a second, with each track read once.
+
 ## How it's built
 
 ```
@@ -360,6 +407,8 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Step 6, the rest:** the captain's memos between waves, an end screen, the Dilettante
-  drawn by the studio.
+- **Levels:** open space with layers of stars, the belt, and a flight over a planet, each
+  loaded from the disk while the captain's memo shows.
+- **Step 6, the rest:** a picture of Josef for the memos, an end screen, the Dilettante drawn
+  by the studio, and Jimmie calling in when a ship is lost (a comms box over the game).
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

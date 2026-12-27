@@ -11,7 +11,9 @@ works, without needing to read 68000 assembly, is in [HOW_IT_WORKS.md](HOW_IT_WO
 The game opens on the title picture with the theme playing; fire starts a game. The mothership
 *Dilettante* flies in and launches Sparrow One from the tube under its nose, then falls back
 behind. When a wave is cleared it comes back ahead, the ship lines up behind it and flies into
-the bay in its stern, and it carries the ship off to the next wave. Three ships: the counter
+the bay in its stern, and it carries the ship off to the next wave. Aboard, the captain's memo
+types out (fire shows it all, fire again goes on): a briefing before wave 1, a word after each
+wave. Three ships: the counter
 shows the ships left, then the hits left in the wave. With the last one gone, GAME OVER, then
 the title again.
 
@@ -50,6 +52,8 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
     `-DTITLE_AUTO`: it leaves by itself after 3 seconds)
   - `-DONE_LIFE` game over at the first crash
   - `-DSLOW_DOCK` the ship slides in and out of the Dilettante 16 times slower, to watch it
+  - `-DLOAD_STATS` the first memo's heading shows the loads so far: frames waiting for the motor,
+    track reads, frames in all
 - `src/boot.s` the bootblock: loads the game into chip memory and jumps to it
 - `src/main.s` the game; the top explains how the scrolling works
 - `a500.uae` the WinUAE machine: A500, 68000, OCS, PAL, 512 KB chip + 512 KB slow RAM, cycle exact (timing as a real A500)
@@ -82,6 +86,12 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
   HOW_IT_WORKS.md, "First art from the studio"); the hand-drawn placeholder is in git history.
 - `art/cutscenes/*.iff`: 320x256, 32-colour cutscene pictures from the studio (John in the
   cockpit and the hangar, the Dilettante). Not used by the game yet.
+- `art/memos.txt`: the captain's memos, one per wave, a heading and up to 4 lines of 38
+  characters (capitals, digits, `. , ! ? ' - :`). `tools/memos2bin.py` checks and converts them
+  with `art/font.txt`, an 8x8 font (the Game Boy game's).
+- `art/memo.iff`: the memo's picture, a 320x256 32-colour IFF of which lines 40-231 show (the
+  text panel takes the bottom 64). For now the Dilettante cutscene picture, until there's one of
+  Captain Josef on the bridge.
 - `art/dilettante.png`: the Dilettante side on, facing right, 160x40 in the **tiles' palette**
   (it's a bob in the front playfield, like the rocks). A placeholder drawn by
   `tools/dilettante.py` until the studio draws it. The bay in its stern and the tube under its
@@ -113,10 +123,16 @@ The art now is placeholders made by a script.
 | 0-1 | the bootblock: `DOS`, a checksum, and the code Kickstart runs at power-on |
 | 2-... | the game, read straight off the disk by the bootblock (no file) |
 | 880-881 | an empty AmigaDOS volume called WASTEROIDS (root block + bitmap) |
+| 882-... | data the game loads itself later with `src/trackload.s`: the title, the memo's picture |
 
 The game's last long (`dc.l BSS_SIZE`) says how much cleared memory it wants straight after
-itself (150 KB: two screens and the backgrounds saved under the rocks); the bootblock allocates
+itself (155 KB: two screens and the backgrounds saved under the rocks); the bootblock allocates
 it with the game, so the disk doesn't carry zeros.
+
+The data files are listed once in build.bat (`DATA`): `mkadf.py --layout` writes where they will
+be (`src/gen/disk.i`, block numbers for the assembler) before the game is built, and the same
+list makes the disk after. The target is a bare 512 KB A500: whatever isn't needed all the time
+stays on the disk until it is.
 
 The game must be position independent (it runs wherever the memory happens to be):
 every address is taken relative to the program counter, `lea label(pc),a0`.
