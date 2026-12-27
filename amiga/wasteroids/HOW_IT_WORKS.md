@@ -48,11 +48,12 @@ budget" below).
 The disk is 880 KB, laid out by `tools/mkadf.py`:
 
 - **The bootblock** (first 1 KB, `src/boot.s`): Kickstart finds `DOS` and a checksum there and
-  runs the code. That code asks for one block of chip memory (about 260 KB: the game plus its
+  runs the code. That code asks for one block of chip memory (about 360 KB: the game plus its
   screens). It reads the game straight off the disk into that block, switches the drive motor
   off, and jumps in. If it can't, the screen goes red (not enough memory) or orange (disk
   error).
-- **The game** follows right after it, about 110 KB. Most of that is the back picture.
+- **The game** follows right after it, about 200 KB. Most of that is the back picture and the
+  title picture.
 - At the middle of the disk sits an empty AmigaDOS volume called WASTEROIDS. It's only there
   so the disk looks normal to Kickstart.
 
@@ -246,10 +247,28 @@ rest of the game, and so anyone (and any AI) is welcome to use it. `art/music/te
 tune made by a script (`tools/testtune.py`) to try each effect; `../tools/modfile.py` reads and
 writes MOD files from Python.
 
+Real tunes come from NinjaMusicStudio, the tracker where the C64 tunes are written: a song with
+the line `machine: amiga` exports as a `.mod` (its four tracks become Paula's four channels, its
+instruments short drawn samples, its chords arpeggios). The game's own tune, `art/music/wos.mod`, is
+the Waste of Space theme arranged that way (the style "amiga action"); `art/music/bearer.mod` is
+The Standard Bearer, the C64 demo tune: `set MUSIC=bearer` before `build.bat` plays it. Keep
+the tune and the bass on the first two tracks: the sound effects borrow channels 3 and 4.
+
 Sound isn't quite free: while a channel plays, Paula takes 4 memory slots on every line that
 the blitter would otherwise use, about 2% of its time. In the stress test (rocks held in the
 line of fire, firing nonstop) the busiest moment of wave 9 now misses 2 frames in 128; normal
 play misses none.
+
+## The title screen
+
+The game opens on a picture: John in the hangar in front of Sparrow One, 320x256 in 32
+colours. It's an IFF file (`art/title.iff`), the Amiga's own picture format, the one Deluxe
+Paint saved. `../tools/iff2bitmap.py` unpacks it into five bitplanes and a palette.
+
+The title has its own copper list: five planes instead of the game's two three-plane
+playfields, its own 32 colours, no sprites. It goes on show first, the game builds its screens
+behind it, and the theme starts. Fire starts wave 1: the copper switches to the game's list at
+the top of a frame, and the tune plays on without a break.
 
 ## How it's built
 
@@ -300,8 +319,6 @@ files in `art/cutscenes/`, not in the game yet):
 - **Art from NinjaGameStudio, properly:** the test above, made into buttons in the studio:
   ships from the Library at exact Amiga sizes, then rocks and the explosion, all on one
   palette, then frames from a 3D model so the ship can bank.
-- **Music from NinjaMusicStudio:** an Amiga export (4 channels, sampled instruments) to a `.mod`
-  the game plays, and then the real tune.
-- **Step 6, the game around it:** title picture, lives, launching from and docking with the
-  Dilettante, the captain's memos between waves.
+- **Step 6, the game around it:** lives, launching from and docking with the Dilettante, the
+  captain's memos between waves, back to the title at the end.
 - **Step 7, release:** the `.adf` on GitHub, and tests on THEA500 Mini and a real Kickstart.

@@ -42,7 +42,9 @@ gameboy/
 amiga/
   tools/        img2amiga.py: pictures to IFF ILBM (32-colour ramps, clustered, or HAM6);
                 mkadf.py: bootable floppy images; png2tiles/png2bitmap/png2sprite/png2bob.py:
-                indexed PNGs to tiles, bitplanes, sprites, bobs; toolchain (not in git)
+                indexed PNGs to tiles, bitplanes, sprites, bobs; iff2bitmap.py: IFF pictures
+                (Deluxe Paint's) to bitplanes; wav2sample.py, modfile.py: sound and MOD
+                music; toolchain (not in git)
   wasteroids/   src/, build.bat, a500.uae (the WinUAE machine), README.md
   PLAN.md       the Amiga game's plan and steps
 ```

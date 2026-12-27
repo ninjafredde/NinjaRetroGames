@@ -98,6 +98,11 @@ NO_MUSIC        = 1
         include "gen/snd_boom.i"
         include "gen/snd_crash.i"
         include "gen/snd_squelch.i"
+        include "gen/title.i"           ; TITLE_W, TITLE_H, TITLE_PLANES: iff2bitmap.py
+        ifd     AUTOPLAY                ; (test builds go straight into the game)
+NO_TITLE        = 1
+        endif
+TITLE_ROW       = TITLE_W/8             ; bytes in a line of one plane of the title
 
 CUSTOM          = $dff000               ; the custom chips' registers, offsets below
 DMACONR         = $002
@@ -304,7 +309,10 @@ start:
         add.l   #SAVES_SIZE,d1
         move.l  d1,SCR_SIZE+SCR_SAVES(a5)
 
-        move.w  #$8240,DMACON(a6)       ; the blitter now (it draws the columns), no picture yet
+        ifnd    NO_TITLE
+        bsr     title_show              ; the title picture shows while the game sets up
+        endif
+        move.w  #$8240,DMACON(a6)       ; the blitter now (it draws the columns)
         bsr     build_copper
         move.l  #START_X*8,d0           ; the view's position, in 1/8 pixels
         lea     view_x(pc),a0
@@ -328,6 +336,9 @@ start:
         lea     sfx_table(pc),a0        ; the tune starts with the game (it's past the
         add.l   #music-sfx_table,a0     ; reach of a pc-relative address)
         bsr     mod_init
+        endif
+        ifnd    NO_TITLE
+        bsr     title_wait              ; the theme plays over the title until fire
         endif
         lea     wv(pc),a4               ; wave 1
         bsr     next_wave
@@ -452,6 +463,49 @@ wait_vblank:
         and.l   #$1ff00,d0
         cmp.l   #VBLANK_LINE<<8,d0
         bne.s   .on
+        rts
+
+; ---------------------------------------------------------------------------
+; The title: a 32-colour picture (art/title.iff, 5 planes) with a copper list of its own. It goes
+; on show first, the game sets itself up behind it, then title_wait plays the tune until fire is
+; pressed. The tune carries on into the game.
+title_show:
+        lea     start(pc),a0            ; the picture is far off (past the back picture)
+        move.l  a0,d0
+        add.l   #title-start,d0
+        lea     title_cop_planes+2(pc),a1
+        moveq   #TITLE_PLANES-1,d7
+.plane: swap    d0
+        move.w  d0,(a1)                 ; BPLxPTH
+        swap    d0
+        move.w  d0,4(a1)                ; BPLxPTL
+        add.l   #TITLE_ROW,d0           ; interleaved: the next plane's line follows this one's
+        addq.l  #8,a1
+        dbf     d7,.plane
+        lea     title_palette(pc),a0
+        lea     title_cop_colours(pc),a1
+        move.w  #$0180,d0               ; COLOR00, COLOR01 ...
+        moveq   #32-1,d7
+.col:   move.w  d0,(a1)+
+        move.w  (a0)+,(a1)+
+        addq.w  #2,d0
+        dbf     d7,.col
+        bsr     wait_vblank
+        lea     title_copper(pc),a0
+        move.l  a0,COP1LC(a6)
+        move.w  d0,COPJMP1(a6)
+        move.w  #$8380,DMACON(a6)       ; SET + DMAEN + BPLEN + COPEN: no sprites
+        rts
+
+title_wait:
+        movem.l d0-d7/a0-a6,-(sp)
+.loop:  bsr     wait_vblank
+        bsr     sound_frame             ; the tune, as in the game's loop
+        bsr     sound_start
+        btst    #7,CIAA_PRA             ; 0 = fire held
+        bne.s   .loop
+        bsr     wait_vblank             ; the game's copper list goes in at the top of a frame
+        movem.l (sp)+,d0-d7/a0-a6
         rts
 
 ; ---------------------------------------------------------------------------
@@ -1822,6 +1876,7 @@ tile_palette:   incbin  "gen/tiles_pal.bin"
 map:            incbin  "gen/map.bin"   ; map2bin.py: art/map.txt
 back_palette:   incbin  "gen/back_pal.bin"
 ship_palette:   incbin  "gen/ship_pal.bin"
+title_palette:  incbin  "gen/title_pal.bin" ; iff2bitmap.py: art/title.iff
         even
 
 ; Sprite lists (sprite DMA reads these, so they live in chip memory like everything here).
@@ -1923,6 +1978,27 @@ cop_lines:
         dc.w    $0180,$0000             ; ...black again
         dc.w    $ffff,$fffe             ; end: wait for a line that never comes
 
+; The title's copper list (title_show fills in the pointers and the colours).
+title_copper:
+        dc.w    $008e,$2c81             ; DIWSTRT: PAL 320x256
+        dc.w    $0090,$2cc1             ; DIWSTOP
+        dc.w    $0092,$0038             ; DDFSTRT: 20 words a line, no scroll
+        dc.w    $0094,$00d0             ; DDFSTOP
+        dc.w    $0100,(TITLE_PLANES<<12)|$200 ; BPLCON0: 5 planes, colour on
+        dc.w    $0102,$0000             ; BPLCON1: no delay
+        dc.w    $0104,$0000             ; BPLCON2
+        dc.w    $0108,TITLE_ROW*(TITLE_PLANES-1) ; BPL1MOD, BPL2MOD: skip the other planes' lines
+        dc.w    $010a,TITLE_ROW*(TITLE_PLANES-1)
+title_cop_planes:
+        dc.w    $00e0,0,$00e2,0         ; BPL1PTH/L
+        dc.w    $00e4,0,$00e6,0
+        dc.w    $00e8,0,$00ea,0
+        dc.w    $00ec,0,$00ee,0
+        dc.w    $00f0,0,$00f2,0         ; BPL5PTH/L
+title_cop_colours:
+        dcb.l   32,0                    ; COLOR00-31 (title_show)
+        dc.w    $ffff,$fffe
+
 ; The back picture goes near the end: it is 95 KB, and pc-relative addresses only reach
 ; 32 KB, so nothing should have to reach past it with one. Its address (and the screens') is worked out
 ; once at the start, into back_at and scrs.
@@ -1936,6 +2012,8 @@ snd_boom:       incbin  "gen/snd_boom.bin"
 snd_crash:      incbin  "gen/snd_crash.bin"
 snd_squelch:    incbin  "gen/snd_squelch.bin"
 music:          incbin  "gen/music.mod"   ; art/music/*.mod (build.bat says which)
+        even
+title:          incbin  "gen/title.bin" ; iff2bitmap.py: art/title.iff, 5 planes interleaved
         even
 
 ; The last long: how much cleared memory this program wants straight after itself.

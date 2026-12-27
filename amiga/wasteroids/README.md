@@ -50,6 +50,8 @@ In WinUAE the joystick is W A S D, fire = left Alt (laptops often have no right 
 - `art/back.png`: the back picture, 640x256, an indexed PNG of 8 colours; colour 0 is
   see-through (the sky). It loops sideways, so its right edge should join its left.
   Any width that's a multiple of 16 works. `../tools/png2bitmap.py` turns it into bitplanes.
+- `art/title.iff`: the title picture, an IFF ILBM of 320x256 in 32 colours (5 planes), as
+  Deluxe Paint or NinjaGameStudio's Amiga pictures save it. `../tools/iff2bitmap.py` unpacks it.
 - `art/ship.png`: Sparrow One facing right, 32x16, an indexed PNG of 16 colours (0 see-through).
   The build makes the left-facing copy and a collision mask. Keep it 32 wide: one attached
   sprite pair per 16 pixels, and the collision code reads one long per line. Its colours 9-11

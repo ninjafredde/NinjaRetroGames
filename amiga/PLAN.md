@@ -127,10 +127,21 @@ the radio. Code in `wasteroids/`.
    and the tune sit after the back picture (pc-relative reach). Bug found: the player used d3,
    whose leftover bits went to DMACON and blanked the picture on every note: DMACON writes
    are masked to 15 now. Stress measure with music: 4/128 at one point (wave 5), else 0; normal
-   play smooth. Next: NinjaMusicStudio `machine: amiga` export (copy of modfile.py), finetune.
+   play smooth.
+   **5c NinjaMusicStudio export** (27 Dec): `machine: amiga` songs (nms/amiga.py, its own copy of
+   modfile.py, tested to match) export as .mod: tracks -> channels (tune and bass on 1-2), the C64's
+   instrument names as drawn samples (looped wave cycles, drums one-shot), chords -> 0xy, slides ->
+   3xx, held leads -> 4xy, a row a step, speed 24/steps, tempo = BPM. Amiga sheets use the C64
+   arranger. `art/music/bearer.mod` = The Standard Bearer (Hubbard style), `set MUSIC=bearer`.
+   Next: the game's own tune; finetune and tremolo in the player.
 6. **The game around it.** Title picture through `img2amiga.py` (+ `ninja.json` / NinjaGameStudio
    sync like A Pain in the Asteroids), launch from and dock with the Dilettante, the captain's
    memos between waves, an end screen.
+   **6a title** (27 Dec): the user's picture (John + Sparrow in the hangar, 320x256x32, IFF) as
+   `art/title.iff` (the NGS amiga title slot's path) -> `tools/iff2bitmap.py` (new, any ILBM,
+   ByteRun1) -> its own 5-plane copper list; the game sets up behind it, the theme
+   (`art/music/wos.mod`, the default now) plays from the title on, fire starts wave 1.
+   `-DNO_TITLE`, AUTOPLAY builds skip it.
 7. **Release.** `.adf` on GitHub Releases, screenshots in the README, the NGS game card, and a play page
    on the site if the emulator boots it without a Kickstart.
 

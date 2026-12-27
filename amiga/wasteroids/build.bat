@@ -10,8 +10,9 @@ rem Test builds: set DEFS= any of these before build.bat (set DEFS= to go back):
 rem   -DTEST_ROCKS   rocks held on the ship's line of fire
 rem   -DAUTOPLAY     the game holds right and fire itself
 rem   -DDEBUG_TRAPS  a crash shows its kind and address as stripes
+rem   -DNO_TITLE     straight into the game (AUTOPLAY builds skip the title too)
 rem   -DNO_SOUND     silent (no effects, no tune);  -DNO_MUSIC  effects only
-rem   set MUSIC=name  plays art\music\name.mod (default test)
+rem   set MUSIC=name  plays art\music\name.mod (default wos: the theme; test tries each effect)
 rem   -DSHOW_LATE    the counter shows frames missed per 128 (should stay 0) instead of hits
 setlocal
 cd /d "%~dp0"
@@ -28,7 +29,8 @@ python "%T%\png2sprite.py" art\ship.png -o src\gen\ship --sym SHIP --attached --
 python "%T%\png2bob.py" art\rock_big.png -o src\gen\rock_big --sym BIG --frame 32 || exit /b 1
 python "%T%\png2bob.py" art\rock_small.png -o src\gen\rock_small --sym SMALL --frame 16 || exit /b 1
 python "%T%\png2bob.py" art\boom.png -o src\gen\boom --sym BOOM --frame 16 || exit /b 1
-if not defined MUSIC set MUSIC=test
+python "%T%\iff2bitmap.py" art\title.iff -o src\gen\title --sym TITLE --planes 5 || exit /b 1
+if not defined MUSIC set MUSIC=wos
 copy /y art\music\%MUSIC%.mod src\gen\music.mod >nul || exit /b 1
 python "%T%\wav2sample.py" art\sounds\shot.wav -o src\gen\snd_shot --sym SND_SHOT --rate 11025 --normalise || exit /b 1
 python "%T%\wav2sample.py" art\sounds\split.wav -o src\gen\snd_split --sym SND_SPLIT --rate 8000 --normalise || exit /b 1
